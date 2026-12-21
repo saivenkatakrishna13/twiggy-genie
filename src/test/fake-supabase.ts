@@ -53,6 +53,24 @@ export type FakeDishRow = {
   rating: number;
 };
 
+export type FakeCartRow = {
+  id: string;
+  user_id: string;
+  restaurant_id: string | null;
+  explicit_budget_inr: number | null;
+  request_diet: string | null;
+  request_allergens: string[];
+  request_vegetarian_only: boolean;
+  version: number;
+};
+
+export type FakeCartItemRow = {
+  cart_id: string;
+  user_id: string;
+  dish_id: string;
+  quantity: number;
+};
+
 export type FakeTokenRecord = {
   userId: string;
   expiresAt: number;
@@ -71,6 +89,8 @@ export type FakeSupabaseState = {
   profiles: Map<string, FakeProfileRow>;
   restaurants: Map<string, FakeRestaurantRow>;
   dishes: Map<string, FakeDishRow>;
+  carts: Map<string, FakeCartRow>;
+  cartItems: FakeCartItemRow[];
   tokens: Map<string, FakeTokenRecord>;
   calls: FakeCall[];
   deletedUserIds: string[];
@@ -107,6 +127,7 @@ export type FakeSupabaseOptions = {
     profileSelect: FakeHandler;
     restaurantSelect: FakeHandler;
     dishSelect: FakeHandler;
+    cartMutation: FakeHandler;
     adminGetUser: FakeHandler;
     adminDelete: FakeHandler;
   }>;
@@ -190,6 +211,8 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     profiles: new Map(),
     restaurants: new Map(),
     dishes: new Map(),
+    carts: new Map(),
+    cartItems: [],
     tokens: new Map(),
     calls: [],
     deletedUserIds: [],
@@ -234,6 +257,18 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
   function addDish(row: FakeDishRow): FakeDishRow {
     const stored: FakeDishRow = { ...row, allergens: [...row.allergens] };
     state.dishes.set(row.id, stored);
+    return stored;
+  }
+
+  function setCart(row: FakeCartRow): FakeCartRow {
+    const stored: FakeCartRow = { ...row, request_allergens: [...row.request_allergens] };
+    state.carts.set(row.user_id, stored);
+    return stored;
+  }
+
+  function addCartItem(row: FakeCartItemRow): FakeCartItemRow {
+    const stored: FakeCartItemRow = { ...row };
+    state.cartItems.push(stored);
     return stored;
   }
 
@@ -614,6 +649,105 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
       return Response.json(rows);
     }
 
+    if ((path === "/rest/v1/carts" || path === "/rest/v1/cart_items") && method === "GET") {
+      if (headers.get("apikey") !== publishableKey) {
+        return Response.json(errorBody("no_authorization", "Provider diagnostic: publishable key required"), {
+          status: 401,
+        });
+      }
+      const user = resolveToken(token);
+      if (!user) {
+        return Response.json(errorBody("PGRST301", "Provider diagnostic: invalid bearer"), {
+          status: 401,
+        });
+      }
+      context.userId = user.id;
+      const isCarts = path === "/rest/v1/carts";
+      const source = isCarts
+        ? ([...state.carts.values()] as unknown as Record<string, unknown>[])
+        : (state.cartItems as unknown as Record<string, unknown>[]);
+      let rows = source
+        .filter((row) => row.user_id === user.id)
+        .map((row) => ({ ...row }));
+      const filterKeys = isCarts
+        ? ["id", "user_id"]
+        : ["cart_id", "user_id", "dish_id"];
+      for (const key of filterKeys) {
+        const value = requestUrl.searchParams.get(key);
+        if (!value) continue;
+        if (value.startsWith("eq.")) {
+          const target = value.slice(3);
+          rows = rows.filter((row) => row[key] === target);
+        } else if (value.startsWith("in.(") && value.endsWith(")")) {
+          const list = value
+            .slice(4, -1)
+            .split(",")
+            .map((item) => item.replace(/^"|"$/g, ""));
+          rows = rows.filter((row) => list.includes(String(row[key])));
+        } else {
+          return Response.json(errorBody("PGRST100", "Provider diagnostic: unsupported filter"), {
+            status: 400,
+          });
+        }
+      }
+      const order = requestUrl.searchParams.get("order");
+      if (order) {
+        const [field, direction] = order.split(".");
+        rows = [...rows].sort((a, b) => {
+          const left = String(a[field] ?? "");
+          const right = String(b[field] ?? "");
+          const cmp = left < right ? -1 : left > right ? 1 : 0;
+          return direction === "desc" ? -cmp : cmp;
+        });
+      }
+      const limitRaw = requestUrl.searchParams.get("limit");
+      if (limitRaw && /^\d+$/.test(limitRaw)) {
+        rows = rows.slice(0, Number(limitRaw));
+      }
+      const select = requestUrl.searchParams.get("select");
+      if (select) {
+        const columns = select
+          .split(",")
+          .map((column) => column.trim())
+          .filter((column) => column.length > 0);
+        rows = rows.map((row) =>
+          Object.fromEntries(columns.map((column) => [column, row[column]])),
+        );
+      }
+      const accept = headers.get("accept") ?? "";
+      if (accept.includes("application/vnd.pgrst.object+json")) {
+        if (rows.length !== 1) {
+          return Response.json(errorBody("PGRST116", "Provider diagnostic: expected one row"), {
+            status: 406,
+          });
+        }
+        return Response.json(rows[0]);
+      }
+      return Response.json(rows);
+    }
+
+    if (path === "/rest/v1/rpc/apply_cart_mutation" && method === "POST") {
+      if (headers.get("apikey") !== publishableKey) {
+        return Response.json(errorBody("no_authorization", "Provider diagnostic: publishable key required"), {
+          status: 401,
+        });
+      }
+      const user = resolveToken(token);
+      if (!user) {
+        return Response.json(errorBody("PGRST301", "Provider diagnostic: invalid bearer"), {
+          status: 401,
+        });
+      }
+      context.userId = user.id;
+      const override = await runOverride(overrides.cartMutation, context);
+      if (override) {
+        return override;
+      }
+      return Response.json(errorBody("PGRST202", "Provider diagnostic: function not found"), {
+        status: 404,
+      });
+    }
+
     return Response.json(errorBody("not_found", "Unexpected fake Supabase request"), {
       status: 404,
     });
@@ -625,6 +759,8 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     addUser,
     addRestaurant,
     addDish,
+    setCart,
+    addCartItem,
     url,
     publishableKey,
     secretKey,

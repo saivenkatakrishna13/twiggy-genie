@@ -200,6 +200,70 @@ export async function listDishesForRestaurants(
   }
 }
 
+export async function getDishById(
+  supabase: SupabaseClient,
+  dishId: string,
+): Promise<RepositoryResult<DishRecord | null>> {
+  try {
+    const { data, error } = await supabase
+      .from("dishes")
+      .select(DISH_COLUMNS)
+      .eq("id", dishId)
+      .maybeSingle();
+    if (error) {
+      logCatalogueError("dish_get", error.code);
+      return { ok: false, reason: "unavailable" };
+    }
+    if (!data) {
+      return { ok: true, data: null };
+    }
+    const parsed = dishRowSchema.safeParse(data);
+    if (!parsed.success) {
+      logCatalogueError("dish_get", "unexpected_row");
+      return { ok: false, reason: "unavailable" };
+    }
+    return { ok: true, data: toDish(parsed.data) };
+  } catch {
+    logCatalogueError("dish_get", "exception");
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+const DISH_ID_CHUNK = 100;
+const DISH_ID_CHUNK_LIMIT = 300;
+
+export async function listDishesByIds(
+  supabase: SupabaseClient,
+  dishIds: readonly string[],
+): Promise<RepositoryResult<DishRecord[]>> {
+  const all: DishRecord[] = [];
+  const uniqueIds = [...new Set(dishIds)].sort();
+  try {
+    for (let start = 0; start < uniqueIds.length; start += DISH_ID_CHUNK) {
+      const chunk = uniqueIds.slice(start, start + DISH_ID_CHUNK);
+      const { data, error } = await supabase
+        .from("dishes")
+        .select(DISH_COLUMNS)
+        .in("id", chunk)
+        .order("id", { ascending: true })
+        .limit(DISH_ID_CHUNK_LIMIT);
+      if (error) {
+        logCatalogueError("dish_ids", error.code);
+        return { ok: false, reason: "unavailable" };
+      }
+      const parsed = parseRows(data, dishRowSchema, toDish, "dish_ids");
+      if (!parsed.ok) {
+        return parsed;
+      }
+      all.push(...parsed.data);
+    }
+    return { ok: true, data: all };
+  } catch {
+    logCatalogueError("dish_ids", "exception");
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
 export async function listDishesForRestaurant(
   supabase: SupabaseClient,
   restaurantId: string,

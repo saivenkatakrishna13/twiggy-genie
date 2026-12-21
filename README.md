@@ -168,7 +168,7 @@ Known limitations and operational notes:
 - Additional request restrictions only narrow the stored profile: request allergens are added to stored allergies, and the request diet is checked in addition to the stored diet. No stored restriction can be loosened.
 - Only structured safety fields are read. Restaurant descriptions, menu titles and model text cannot change a result; the tests include a hostile description fixture.
 
-Search and menu services call `checkDishSafety` before returning matches.
+Search and menu services call `checkDishSafety` before returning matches. Cart edits also enforce the rules inside PostgreSQL.
 
 The eval, bearer and safety tests use fake credentials, synthetic fixtures and a stubbed Supabase HTTP boundary built around the real SDK. They contact no live service. `npm test` keeps the PGlite RLS test passing.
 
@@ -279,6 +279,12 @@ The menu response replaces `results` with `restaurant`, `status`, `orderable`, `
 
 Status codes and distinctions: `200` with empty `results` and `destination: null` when no restaurant matches (for example an unknown city); `400 profile_incomplete` with safe field details asking for missing `city` or `diet`; `400 city_reference_unavailable` when a menu request has no coordinates and the profile city has no restaurants; `401 unauthenticated`; `404 profile_not_found`; `404 restaurant_not_found`; `429 rate_limited`; `503 auth_unavailable` or `503 catalogue_unavailable`. Logs contain only safe error codes, never provider messages, profiles or credentials.
 
+## Persistent cart (Task 04)
+
+Migration `supabase/migrations/20261223000000_create_cart.sql` adds one cart per verified user (`carts`, `cart_items`, `cart_mutations`) with RLS select-own policies and no direct write grants. All edits go through the security-definer function `apply_cart_mutation`, which checks ownership, optimistic version, single-restaurant rule, open restaurant, profile city, stored diet/Jain/allergens plus persisted request restrictions, explicit hard budget caps and idempotency keys. Safety checks are mirrored in SQL so direct RPC calls cannot add unsafe dishes. Cart rows store only dish IDs and quantities; prices and totals always come from the catalogue in integer INR.
+
+Routes: `GET /api/cart`, `POST /api/cart/items` (simple add; optional `quantity`), and `POST /api/cart/mutations` with strict discriminated actions `add`, `set_quantity`, `remove`, `clear`, `swap` and `set_budget`. Inputs accept optional `expectedVersion`, `idempotencyKey`, `restrictions: {diet, excludeAllergens, vegetarianOnly}` and `explicitBudgetInr` (a number sets a hard cap, `null` clears it). Unknown fields such as prices, totals or owner IDs are rejected. Limits: 1–99 per line, 200 total units. A new user sees a stable empty cart with version 0. Adding from a different restaurant fails. Use `swap` to replace the whole cart explicitly. Closed restaurants reject both operations. Profile `defaultBudgetInr` produces a warning only; an explicit cap is hard and cannot be exceeded. Request restrictions can narrow the stored rules. Clearing the cart resets its temporary budget and restrictions. Saved profile rules still apply. You can remove unsafe items even after a profile or price change. Reusing an idempotency key for the same edit returns its original cart version. A different edit with that key fails. Error codes include `unsafe_dish` (422), `out_of_city` (422), `restaurant_closed`/`restaurant_conflict`/`version_conflict`/`budget_exceeded`/`idempotency_conflict` (409), and `cart_unavailable` (503).
+
 ## Progress
 
 - [x] Local Next.js foundation, public configuration validation and health route
@@ -287,6 +293,7 @@ Status codes and distinctions: `200` with empty `results` and `destination: null
 - [x] Applied and verified the hosted profiles migration
 - [ ] Live auth and evaluation token checks
 - [x] Local catalogue import, search, menus and ETA
+- [x] Local cart and isolation checks
 - [ ] Hosted catalogue import, commerce and isolation tests
 - [ ] Remote MCP and confirmation checks
 - [ ] Genie chat, live cart and tracking
@@ -302,3 +309,4 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Freebuff implemented Task 02: public evaluation token route with isolated Supabase provisioning and cleanup, shared bearer authentication helper, pure dietary and allergen safety rules, fake-HTTP SDK tests and documentation.
 - Codex reviewed Task 02, added tests for allergen restrictions and profile throttling, and verified the catalogue input counts.
 - Freebuff implemented Task 03: official catalogue validation, explicit transactional import, catalogue migration with RLS and least privilege, shared search/menu services with safety and ETA, read-only API routes, PGlite import/RLS tests, fake-HTTP service and route tests, and full local dataset verification.
+- Freebuff implemented Task 04: persistent single-restaurant cart migration with restricted writes and SQL safety enforcement, atomic versioned mutations with idempotency, typed cart services and routes, PGlite database tests, service/store/route tests and documentation.
