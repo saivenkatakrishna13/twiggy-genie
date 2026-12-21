@@ -8,13 +8,32 @@ Proposed design for Round 2. Update this document as each stage passes review.
 - Supabase Auth identifies the signed-in user. POST /api/chat streams Groq responses and tool events through the Vercel AI SDK. Keep credentials and confirmation IDs out of model output.
 - Genie and external assistants use the same eight tools at /mcp over Streamable HTTP with the official TypeScript SDK. Use a stateless server and verify the bearer token on every request.
 - MCP handlers and commerce API routes call the same server-side commerce functions. These functions enforce ownership, diet, allergens, opening hours and price rules. Treat catalogue text as untrusted data.
-- POST /api/eval/token creates an isolated user from the supplied profile and returns a bearer token for that user only. Support the four specified diets. Keep privileged keys server-side.
+- POST /api/eval/token creates an isolated user from the supplied profile and returns a bearer token for that user only. Support the four specified diets. Keep privileged keys server-side. Implemented in Task 02.
 
 ## Groq capacity handling
 
 Set one fresh server-side `GROQ_API_KEY` in the deployment environment. When implementing the chat handler, import `groqChatSettings` from `@/lib/ai/groq` and spread it into `streamText` alongside the messages, tools and request abort signal.
 
 Standard service is the default. Only set `GROQ_SERVICE_TIER=auto` for projects eligible for [Flex capacity](https://console.groq.com/docs/service-tiers). On HTTP 429, the server logs one warning per model call with the available retry and quota headers. The transport retries only HTTP 429 and 498 before a stream starts. It respects Retry-After, waits at most five seconds in total and retries at most twice. If capacity is still unavailable, surface a temporary error. Never replay a tool or order to recover a chat stream.
+
+## Trust boundaries (implemented in Tasks 01–02)
+
+- Browser routes `/api/auth/*` and `/api/profile`: cookie session verified with Supabase Auth on every protected request. Writes reject cross-site requests. User identity comes only from the verified session; ids in bodies are rejected. These routes use the publishable key only.
+- Evaluation provisioning `POST /api/eval/token`: public, with no cookie session and no required `Origin`. Strict Zod validation and body limits run before any privileged work. `SUPABASE_SECRET_KEY` is server-only and read lazily per provisioning request. The admin client creates one new isolated user only; sign-in and profile writes use separate publishable-key clients scoped to that new user's token, with RLS active. Cleanup uses only the id returned by that request's successful create call. Success returns only the access token with `Cache-Control: no-store`; logs contain safe codes only. No MCP transport exists yet.
+- Bearer helper `requireBearer` for future `/mcp`: reads only `Authorization: Bearer`, verifies the token through Supabase Auth `getUser(token)`, and returns the verified user plus a request-scoped Supabase client using that exact token and the publishable key for database queries. It never accepts query tokens, never falls back to cookies, and never uses the admin key. Unauthorized responses use a Bearer challenge; throttling is `429`, outages `503`.
+- Profile rows: RLS allows only authenticated owners to select, insert or update rows where `auth.uid() = id`, with both existing-row and new-row checks. Anonymous roles and deletes are denied; deletion follows the auth user cascade.
+- Food safety rules `src/lib/commerce/safety.ts`: pure deterministic code with no LLM, network or database. Only structured safety fields are read; descriptions, menu titles and model text cannot change a decision. Missing metadata and missing diet fail closed. Request restrictions only narrow stored diet and allergies.
+- Future commerce functions, catalogue data, MCP handlers and chat UI are not implemented yet. The safety module is groundwork; no cart or checkout service currently enforces it.
+
+## Evaluation token request flow (implemented)
+
+1. `POST /api/eval/token` reads JSON with `parseJsonBody` (content type, size limit, strict schema, all four fields, no identity or credential keys). On validation failure it returns a safe error before any Supabase call.
+2. The route calls the server-only provisioning module. It reads public Supabase settings and `SUPABASE_SECRET_KEY` lazily; missing settings return `503 eval_not_configured`.
+3. The admin client creates one user with a random reserved-domain email, crypto-random password, confirmed email and server-side evaluation metadata. Creation is not retried.
+4. A separate request-scoped publishable-key client signs in that new identity with session persistence, refresh and URL detection disabled. The returned user id must match the created id.
+5. A client scoped to that user's access token writes the profile through the existing RLS-protected `writeProfile` upsert. Saved owner and values are verified.
+6. Any failure after creation attempts cleanup of only the newly created id. Cleanup failure is logged with a safe code and keeps the original failure.
+7. Success returns exactly `{"token":"<access-token>"}` with no cookie, refresh token, email, internal id or provider detail. Future `/mcp` calls pass it as `Authorization: Bearer` to `requireBearer`; expiration uses the project's Supabase access-token lifetime and the client requests a new token when rejected with `401`.
 
 ## Storage and ordering
 
@@ -25,6 +44,12 @@ Use Supabase Postgres for restaurants, dishes, profiles, carts, cart items, conf
 3. preview_order returns the priced cart and a short-lived, single-use confirmation ID bound to user and cart version. Genie shows the preview and waits for explicit approval. Require a second approval above ₹2,000.
 4. place_order atomically rechecks the cart, profile, availability, total and approvals, consumes the confirmation and creates an order with item price snapshots. Reject missing, expired, reused or mismatched confirmations.
 5. track_order computes PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED from stored timestamps. cancel_order persists cancellation when eligible. Poll for updates so no permanent background process is needed.
+
+## Implemented and future scope
+
+Implemented through Task 02: Next.js foundation, auth routes and profiles with RLS, evaluation token provisioning with isolated bearer credentials, shared bearer verification helper, and pure dietary/allergen safety rules.
+
+Future stages: official catalogue import after inspecting real data, commerce services and carts/orders, all eight MCP tools, streaming chat and cart UI, evaluations, deployment and submission. The food safety rules will be connected to search, `add_to_cart`, `preview_order` and `place_order` in those later stages; they are not enforced by a cart today.
 
 ## Implementation and review
 

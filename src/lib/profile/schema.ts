@@ -12,6 +12,11 @@ export const dietSchema = z.enum(DIETS);
 
 // Matches public.normalize_allergens in the SQL migration:
 // trim, lowercase, remove duplicates and sort.
+export function normalizeAllergenList(items: readonly string[]): string[] {
+  const unique = new Set(items.map((item) => item.trim().toLowerCase()));
+  return [...unique].sort();
+}
+
 export const allergensSchema = z
   .array(
     z
@@ -21,24 +26,21 @@ export const allergensSchema = z
       .max(MAX_ALLERGEN_LENGTH, `Allergen must have at most ${MAX_ALLERGEN_LENGTH} characters.`),
   )
   .max(MAX_ALLERGENS, `Use at most ${MAX_ALLERGENS} allergens.`)
-  .transform((items) => {
-    const unique = new Set(items.map((item) => item.toLowerCase()));
-    return [...unique].sort();
-  });
+  .transform(normalizeAllergenList);
 
-const citySchema = z
+export const citySchema = z
   .string()
   .trim()
   .min(1, "City must not be empty.")
   .max(MAX_CITY_LENGTH, `City must have at most ${MAX_CITY_LENGTH} characters.`);
 
-const addressSchema = z
+export const addressSchema = z
   .string()
   .trim()
   .min(1, "Address must not be empty.")
   .max(MAX_ADDRESS_LENGTH, `Address must have at most ${MAX_ADDRESS_LENGTH} characters.`);
 
-const budgetSchema = z
+export const budgetSchema = z
   .number()
   .int("Budget must be a whole number of INR.")
   .min(MIN_BUDGET_INR, `Budget must be at least ${MIN_BUDGET_INR} INR.`)

@@ -6,7 +6,7 @@ India AI Open Round 2 · AI Engineer
 
 Use Node 22.20+ and npm. Run `npm ci`, copy `.env.example` to `.env.local` if absent, then run `npm run dev`. Open http://localhost:3000 and check /api/health for process liveness. The initial page and tests work without credentials.
 
-In [Supabase](https://supabase.com/dashboard), create a project and copy the project URL and sb_publishable_ key from Connect into the first two settings. Restart the dev server after edits. Only use the publishable key in public settings. Later, add a server-only Supabase secret key for evaluation user creation and a [Groq key](https://console.groq.com/keys) for chat. Keep .env.local private. No database password or Vercel token is needed by the current app.
+In [Supabase](https://supabase.com/dashboard), create a project and copy the project URL and sb_publishable_ key from Connect into the first two settings. Restart the dev server after edits. Only use the publishable key in public settings. Add a server-only Supabase secret key (`SUPABASE_SECRET_KEY`) for `POST /api/eval/token`, and a [Groq key](https://console.groq.com/keys) for chat. Never put the secret key in `NEXT_PUBLIC_` settings. Keep .env.local private. No database password or Vercel token is needed by the current app.
 
 Run `npm run check` for lint, TypeScript, tests and production build.
 
@@ -116,20 +116,80 @@ A successful logout returns `204` and clears this browser session. Other devices
 
 Errors have a stable shape, for example `401 {"error":{"code":"unauthenticated","message":"Sign in to continue."}}`. Validation errors return `400` with safe field details and never echo raw input values.
 
+## Evaluation token API
+
+Task 02 adds `POST /api/eval/token` at `src/app/api/eval/token/route.ts`. No new database migration is needed: it uses the Task 01 `profiles` table, RLS policies and signup trigger.
+
+Setup dependencies:
+
+- Apply the Task 01 migration once per fresh database. The current hosted project already has the profiles table, three ownership policies, RLS and the signup trigger.
+- Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and the server-only `SUPABASE_SECRET_KEY`. The app, build and tests still work when the secret is missing; the endpoint returns `503` until it is configured.
+- Use Supabase email/password Auth. The endpoint needs no judge secret, cookie or prior account.
+
+Reproducible example with fake values and no browser session. No `Origin` header is needed:
+
+```sh
+curl -i -X POST http://localhost:3000/api/eval/token \
+  -H 'Content-Type: application/json' \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}'
+```
+
+Expected success response has exactly one field and no cookie:
+
+```json
+{"token":"<supabase-access-token>"}
+```
+
+`diet` accepts `veg`, `jain`, `eggetarian` and `nonveg`. All four fields are required; `allergens: []` is valid and no address is needed. The request uses strict validation: unknown keys such as `id`, `role`, `email` or `password` are rejected before any account is created. The budget becomes the profile `defaultBudgetInr` value and stored `default_budget_inr` column.
+
+Each successful call creates a new isolated user with a random email at the reserved `eval.example.test` domain, a random strong password, confirmed email and server-side `app_metadata` marking (`twiggy_eval`, `twiggy_role: "evaluation"`). The saved profile is written through a publishable-key client scoped to that user's access token, with RLS active. The response never includes a cookie, refresh token, password, email, internal id, stack trace or provider message.
+
+The returned bearer token is a normal Supabase access token. Future `/mcp` handlers will send it as `Authorization: Bearer <token>`. Expiration uses the Supabase project's access-token lifetime (one hour by default). No refresh token is returned and no server-side token map is used; when a token expires or is rejected with `401`, the client requests a new token from `POST /api/eval/token`. Tokens remain valid until expiry or account deletion.
+
+The shared server-only helper `requireBearer` in `src/lib/auth/bearer.ts` is ready for the future `/mcp` stage. It reads only `Authorization: Bearer`, checks the token with Supabase Auth `getUser(token)`, and returns the verified user plus a request-scoped Supabase client that uses that exact bearer token with the publishable key. It never accepts query tokens, never falls back to cookies, never uses an admin key, returns `401` with `WWW-Authenticate: Bearer` for invalid or expired tokens, `429` for throttling with a safe `Retry-After`, and `503` for outages. No MCP transport is implemented in Task 02.
+
+Errors use stable codes such as `400 validation_error`, `415 unsupported_media_type`, `413 payload_too_large`, `429 rate_limited`, `503 eval_not_configured` and `503 eval_unavailable`. Responses use `Cache-Control: no-store`. Partial provisioning failures attempt cleanup of only the user created by that request; cleanup failure is logged with a safe code only and never turns a failure into success.
+
+Known limitations and operational notes:
+
+- This endpoint is public by design, so it adds account-creation abuse and Supabase quota risk. There is no app-level distributed rate limiter or CAPTCHA in this repository; Supabase Auth rate limits and project quotas apply, and real `429` responses preserve a safe `Retry-After` header.
+- Evaluation accounts and profiles remain stored for later judging until you remove them. Their `app_metadata.twiggy_eval` flag identifies them. Delete them through Supabase dashboard/Auth admin when needed; profile rows cascade with the auth user.
+- To disable public provisioning after judging, unset `SUPABASE_SECRET_KEY` in the deployment (the route then returns `503 eval_not_configured`) or remove the route from the deployment. No new infrastructure or judge-blocking limits were added.
+- Live evaluation provisioning and email settings still need verification.
+
+## Food safety rules (groundwork)
+
+`src/lib/commerce/safety.ts` provides pure dietary and allergen checks for the future search, menu, cart and checkout services. It performs no network, database or model calls, and is independent of the catalogue import.
+
+- `DishSafety` holds a stable id, explicit food classification, Jain-friendly status and declared allergens. A `null` classification or `null` allergens means missing metadata; `allergens: []` means a known empty list. Unknown classifications fail with `SAFETY_DATA_MISSING`.
+- `checkDishSafety(dish, context)` returns a typed decision with `SAFE`, `DIET_MISMATCH`, `ALLERGEN_CONFLICT`, `PROFILE_INCOMPLETE` or `SAFETY_DATA_MISSING`. `filterSafeDishes` uses the same function for candidate filtering.
+- `veg` accepts vegetarian dishes. `jain` requires vegetarian and explicitly Jain-friendly dishes. `eggetarian` accepts vegetarian and egg dishes but not meat or fish. `nonveg` permits all known categories subject to allergies. A missing stored diet returns `PROFILE_INCOMPLETE` and never defaults to unrestricted.
+- Allergens are trimmed, lowercased and deduplicated exactly like the profile validators. Comparison is by exact normalized term, with no substring matching and with peanut kept separate from tree nuts. A general nut restriction excludes both peanuts and tree nuts. Specific aliases include groundnut for peanut and milk for dairy. Explicit egg and fish classifications also count toward allergen checks.
+- Additional request restrictions only narrow the stored profile: request allergens are added to stored allergies, and the request diet is checked in addition to the stored diet. No stored restriction can be loosened.
+- Only structured safety fields are read. Restaurant descriptions, menu titles and model text cannot change a result; the tests include a hostile description fixture.
+
+Future integration (not implemented yet): search and menu reads filter candidates with `filterSafeDishes`; `add_to_cart`, `preview_order` and `place_order` call `checkDishSafety` server-side with the stored profile plus any current request restrictions before changing a cart or order. The cart and checkout services do not exist yet, so they do not enforce these rules today.
+
+The eval, bearer and safety tests use fake credentials, synthetic fixtures and a stubbed Supabase HTTP boundary built around the real SDK. They contact no live service. `npm test` keeps the PGlite RLS test passing.
+
 ## Progress
 
 - [x] Local Next.js foundation, public configuration validation and health route
 - [x] [Authentication and profiles](docs/FREEBUFF-01.md) verified locally
-- [ ] Hosted migration and live auth checks
+- [x] [Evaluation tokens, bearer authentication and food safety rules](docs/FREEBUFF-02.md) verified locally
+- [x] Applied and verified the hosted profiles migration
+- [ ] Live auth and evaluation token checks
 - [ ] Official data import, commerce and isolation tests
 - [ ] Remote MCP and confirmation checks
 - [ ] Genie chat, live cart and tracking
 - [ ] 25+ evaluations, deployment and submission checks
 
-See [architecture](ARCHITECTURE.md). The official dataset is pending.
+See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
 
 ## AI usage log
 
 - Codex drafted the architecture, scaffolded the application and prepared the authentication task and configuration tests.
 - Freebuff implemented Task 01: profiles migration with RLS and tests, email/password auth routes, profile API, Zod validation and unit tests.
 - Codex integrated Groq request handling, reviewed authentication, tightened request parsing and added PostgreSQL policy and SSR session tests.
+- Freebuff implemented Task 02: public evaluation token route with isolated Supabase provisioning and cleanup, shared bearer authentication helper, pure dietary and allergen safety rules, fake-HTTP SDK tests and documentation.
+- Codex reviewed Task 02, added tests for allergen restrictions and profile throttling, and verified the catalogue input counts.

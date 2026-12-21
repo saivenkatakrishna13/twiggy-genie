@@ -31,12 +31,36 @@ export function errorResponse(
   code: string,
   message: string,
   details?: FieldIssue[],
+  extraHeaders?: HeadersInit,
 ): Response {
   const error: { code: string; message: string; details?: FieldIssue[] } = { code, message };
   if (details && details.length > 0) {
     error.details = details.slice(0, MAX_ERROR_DETAILS);
   }
-  return json({ error }, status);
+  return json({ error }, status, extraHeaders);
+}
+
+// Keep only a safe Retry-After value: a short delay in seconds or a valid date
+// converted to seconds. Drop anything else so provider text never reaches a header.
+export function safeRetryAfter(value: string | null | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (/^\d{1,5}$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return seconds <= 86_400 ? String(seconds) : undefined;
+  }
+  const date = Date.parse(trimmed);
+  if (!Number.isFinite(date)) {
+    return undefined;
+  }
+  const seconds = Math.max(0, Math.ceil((date - Date.now()) / 1000));
+  return seconds <= 86_400 ? String(seconds) : undefined;
+}
+
+export function retryAfterHeaders(value: string | undefined): HeadersInit | undefined {
+  return value ? { "retry-after": value } : undefined;
 }
 
 // Reject cross-site writes. Browsers send Origin on POST and PUT; direct

@@ -11,3 +11,6 @@ next-env.d.ts
 .DS_Store
 supabase/.temp/
 supabase/.branches/
+
+# Local copies of competition inputs, kept out of the public repo
+/data/twiggy_genie_v1/
