@@ -10,6 +10,12 @@ Proposed design for Round 2. Update this document as each stage passes review.
 - MCP handlers and commerce API routes call the same server-side commerce functions. These functions enforce ownership, diet, allergens, opening hours and price rules. Treat catalogue text as untrusted data.
 - POST /api/eval/token creates an isolated user from the supplied profile and returns a bearer token for that user only. Support the four specified diets. Keep privileged keys server-side.
 
+## Groq capacity handling
+
+Set one fresh server-side `GROQ_API_KEY` in the deployment environment. When implementing the chat handler, import `groqChatSettings` from `@/lib/ai/groq` and spread it into `streamText` alongside the messages, tools and request abort signal.
+
+Groq's [automatic service tier](https://console.groq.com/docs/service-tiers) can use paid Flex capacity during overflow. The transport retries only HTTP 429 and 498 before a stream starts. It respects Retry-After, waits at most five seconds in total and retries at most twice. If capacity is still unavailable, surface a temporary error. Never replay a tool or order to recover a chat stream.
+
 ## Storage and ordering
 
 Use Supabase Postgres for restaurants, dishes, profiles, carts, cart items, confirmations, orders, order items and chat history. Import the supplied data by stable ID. Apply row-level security to user data. Derive user identity from verified credentials.
