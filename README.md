@@ -168,7 +168,7 @@ Known limitations and operational notes:
 - Additional request restrictions only narrow the stored profile: request allergens are added to stored allergies, and the request diet is checked in addition to the stored diet. No stored restriction can be loosened.
 - Only structured safety fields are read. Restaurant descriptions, menu titles and model text cannot change a result; the tests include a hostile description fixture.
 
-Search and menu services call `checkDishSafety` before returning matches. Cart edits also enforce the rules inside PostgreSQL.
+Search and menu services call `checkDishSafety` before returning matches. Cart edits also enforce the rules inside PostgreSQL. Checkout checks the cart again at preview and placement.
 
 The eval, bearer and safety tests use fake credentials, synthetic fixtures and a stubbed Supabase HTTP boundary built around the real SDK. They contact no live service. `npm test` keeps the PGlite RLS test passing.
 
@@ -285,6 +285,16 @@ Migration `supabase/migrations/20261223000000_create_cart.sql` adds one cart per
 
 Routes: `GET /api/cart`, `POST /api/cart/items` (simple add; optional `quantity`), and `POST /api/cart/mutations` with strict discriminated actions `add`, `set_quantity`, `remove`, `clear`, `swap` and `set_budget`. Inputs accept optional `expectedVersion`, `idempotencyKey`, `restrictions: {diet, excludeAllergens, vegetarianOnly}` and `explicitBudgetInr` (a number sets a hard cap, `null` clears it). Unknown fields such as prices, totals or owner IDs are rejected. Limits: 1–99 per line, 200 total units. A new user sees a stable empty cart with version 0. Adding from a different restaurant fails. Use `swap` to replace the whole cart explicitly. Closed restaurants reject both operations. Profile `defaultBudgetInr` produces a warning only; an explicit cap is hard and cannot be exceeded. Request restrictions can narrow the stored rules. Clearing the cart resets its temporary budget and restrictions. Saved profile rules still apply. You can remove unsafe items even after a profile or price change. Reusing an idempotency key for the same edit returns its original cart version. A different edit with that key fails. Error codes include `unsafe_dish` (422), `out_of_city` (422), `restaurant_closed`/`restaurant_conflict`/`version_conflict`/`budget_exceeded`/`idempotency_conflict` (409), and `cart_unavailable` (503).
 
+## Checkout, tracking and cancellation (Task 05)
+
+Migration `supabase/migrations/20261224000000_create_orders.sql` adds `order_confirmations`, `orders` and `order_items` with ownership RLS and no direct write grants. Confirmations store only SHA-256 token hashes and expire after 5 minutes of database time. A narrow `create_order_confirmation` RPC binds the preview to the owner, cart version, lines, current prices, profile/restrictions, totals, ETA, destination and restaurant. `place_order` re-checks cart, profile, restaurant open/city, dish prices and safety, totals, ETA and hard budget cap inside one transaction; it consumes the confirmation, inserts one order with immutable line snapshots, and clears/versions the cart atomically. Totals above ₹2,000 need two distinct approvals: the first `place_order` returns `status: "confirmation_required"` with a fresh confirmation id and no order; the second call with that id places the order. Exactly ₹2,000 uses the standard flow. Placement locks the cart, confirmation, profile, restaurant and dishes in that order. A new preview supersedes older approvals. Successful checkout clears temporary limits while preserving profile settings.
+
+Tracking uses fixed simulated milestones from placement: ACCEPTED +2 min, PREPARING +5 min, OUT_FOR_DELIVERY +15 min, DELIVERED +30 min. Status is derived from stored timestamps and database time; responses include `nextTransitionAt`. Cancellation is allowed before PREPARING begins, repeat cancellation returns the same CANCELLED order, and CANCELLED is terminal. Foreign and nonexistent orders return the same `order_not_found` response.
+
+Routes: `POST /api/orders/preview`, `POST /api/orders` with `{confirmationId}` (201 when placed, 200 when a second approval is required), `GET /api/orders` (own orders), `GET /api/orders/[orderId]`, and `POST /api/orders/[orderId]/cancel`. All require authentication; writes reject cross-site requests. Confirmation ids are opaque server tokens and are never placed in URLs or logs. No real payment, restaurant contact or delivery occurs.
+
+With the official files available, `npm test -- src/lib/orders/orders.db.test.ts` also compares 12,000 TypeScript and SQL safety decisions and checks simulated checkout across all 120 restaurants in PGlite. The test uses one dish per restaurant and alternates quantities for ordinary and high-value orders. This is a database test, separate from the AI evaluation.
+
 ## Progress
 
 - [x] Local Next.js foundation, public configuration validation and health route
@@ -294,6 +304,7 @@ Routes: `GET /api/cart`, `POST /api/cart/items` (simple add; optional `quantity`
 - [ ] Live auth and evaluation token checks
 - [x] Local catalogue import, search, menus and ETA
 - [x] Local cart and isolation checks
+- [x] Local checkout, tracking and cancellation
 - [ ] Hosted catalogue import, commerce and isolation tests
 - [ ] Remote MCP and confirmation checks
 - [ ] Genie chat, live cart and tracking
@@ -310,3 +321,5 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Codex reviewed Task 02, added tests for allergen restrictions and profile throttling, and verified the catalogue input counts.
 - Freebuff implemented Task 03: official catalogue validation, explicit transactional import, catalogue migration with RLS and least privilege, shared search/menu services with safety and ETA, read-only API routes, PGlite import/RLS tests, fake-HTTP service and route tests, and full local dataset verification.
 - Freebuff implemented Task 04: persistent single-restaurant cart migration with restricted writes and SQL safety enforcement, atomic versioned mutations with idempotency, typed cart services and routes, PGlite database tests, service/store/route tests and documentation.
+- Freebuff implemented Task 05: order confirmation and immutable snapshot migration, transactional placement with high-value second approval, trusted-time tracking timeline, safe cancellation, typed order services/routes, PGlite/service/store/route tests and documentation.
+- Codex reviewed Tasks 03–05, fixed budget ranking, menu availability, cart retries and confirmation handling, and added full-catalogue database checks.

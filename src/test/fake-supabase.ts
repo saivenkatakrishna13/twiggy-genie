@@ -128,6 +128,7 @@ export type FakeSupabaseOptions = {
     restaurantSelect: FakeHandler;
     dishSelect: FakeHandler;
     cartMutation: FakeHandler;
+    orderRpc: FakeHandler;
     adminGetUser: FakeHandler;
     adminDelete: FakeHandler;
   }>;
@@ -724,6 +725,28 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
         return Response.json(rows[0]);
       }
       return Response.json(rows);
+    }
+
+    if (path.startsWith("/rest/v1/rpc/") && path !== "/rest/v1/rpc/apply_cart_mutation" && method === "POST") {
+      if (headers.get("apikey") !== publishableKey) {
+        return Response.json(errorBody("no_authorization", "Provider diagnostic: publishable key required"), {
+          status: 401,
+        });
+      }
+      const user = resolveToken(token);
+      if (!user) {
+        return Response.json(errorBody("PGRST301", "Provider diagnostic: invalid bearer"), {
+          status: 401,
+        });
+      }
+      context.userId = user.id;
+      const override = await runOverride(overrides.orderRpc, context);
+      if (override) {
+        return override;
+      }
+      return Response.json(errorBody("PGRST202", "Provider diagnostic: function not found"), {
+        status: 404,
+      });
     }
 
     if (path === "/rest/v1/rpc/apply_cart_mutation" && method === "POST") {

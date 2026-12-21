@@ -16,7 +16,7 @@ Set one fresh server-side `GROQ_API_KEY` in the deployment environment. When imp
 
 Standard service is the default. Only set `GROQ_SERVICE_TIER=auto` for projects eligible for [Flex capacity](https://console.groq.com/docs/service-tiers). On HTTP 429, the server logs one warning per model call with the available retry and quota headers. The transport retries only HTTP 429 and 498 before a stream starts. It respects Retry-After, waits at most five seconds in total and retries at most twice. If capacity is still unavailable, surface a temporary error. Never replay a tool or order to recover a chat stream.
 
-## Trust boundaries (implemented in Tasks 01–04)
+## Trust boundaries (implemented in Tasks 01–05)
 
 - Browser routes `/api/auth/*` and `/api/profile`: cookie session verified with Supabase Auth on every protected request. Writes reject cross-site requests. User identity comes only from the verified session; ids in bodies are rejected. These routes use the publishable key only.
 - Evaluation provisioning `POST /api/eval/token`: public, with no cookie session and no required `Origin`. Strict Zod validation and body limits run before any privileged work. `SUPABASE_SECRET_KEY` is server-only and read lazily per provisioning request. The admin client creates one new isolated user only; sign-in and profile writes use separate publishable-key clients scoped to that new user's token, with RLS active. Cleanup uses only the id returned by that request's successful create call. Success returns only the access token with `Cache-Control: no-store`; logs contain safe codes only. No MCP transport exists yet.
@@ -27,6 +27,7 @@ Standard service is the default. Only set `GROQ_SERVICE_TIER=auto` for projects 
 - Catalogue import `npm run catalogue:import`: validates the full official JSON offline first, then runs one transaction with parameterized batched upserts. Database credentials come only from server-side `SUPABASE_DB_URL`, which the web app never reads. Any failure rolls back. `npm run catalogue:verify` runs the same import logic twice on PGlite with both migrations, counts, constraints, RLS and rejected writes.
 - ETA `src/lib/catalogue/eta.ts`: pure Haversine distance (Earth radius 6371.0088 km), assumed 20 km/h delivery speed, rounded-up travel minutes, `prep_minutes + travel`. Coordinates are used when both `lat` and `lng` are sent; otherwise the centroid of all restaurants in the profile city is used and marked approximate. No paid mapping API, no server-timezone dependency.
 - Cart tables `carts`, `cart_items`, `cart_mutations`: RLS select-own only; authenticated users have no insert/update/delete grants. Every mutation calls the narrow security-definer `apply_cart_mutation` RPC, which checks `auth.uid()`, version, quantities, single restaurant, open state, city, diet/Jain/allergen rules (mirrored in SQL), explicit hard cap and idempotency. Cart rows never store prices; totals come from the catalogue in integer INR. Per-cart restrictions narrow the stored profile rules until the cart is cleared or checked out. A retry with the same key and edit returns the saved version before applying any new edit. Profile change makes unsafe items visible in `viewCart` while removal/clear stays possible.
+- Checkout tables `order_confirmations`, `orders`, `order_items`: RLS select-own on orders and items; no write grants; confirmations have no grants and store token hashes only. Security-definer RPCs validate ownership and trusted DB time. `place_order` locks the cart, confirmation, profile, restaurant and dishes in that order, re-checks all trusted values, consumes the confirmation, creates one order with immutable snapshots and clears/versions the cart in one transaction. High-value totals (> ₹2,000) need two distinct confirmations; the second-approval flag is server-set. Order tracking derives status from stored milestones + DB `now()`; cancellation uses the database clock after locking the order row and succeeds only before `preparing_at`. A partial unique index limits active confirmations to one per user.
 - Future MCP handlers, agent loop and chat UI are not yet implemented. MCP wrappers must call `addToCart`, `viewCart`, `previewOrder`, `placeOrder`, `trackOrder`, `listOrders`, `cancelOrder` and catalogue services directly.
 
 ## Evaluation token request flow (implemented)
@@ -51,9 +52,9 @@ Use Supabase Postgres for restaurants, dishes, profiles, carts, cart items, conf
 
 ## Implemented and future scope
 
-Tasks 01–04 cover auth, profiles, evaluation tokens, dietary rules and the catalogue. Task 04 adds a persistent cart. Commerce checks so far use local data.
+Tasks 01–05 cover auth, profiles, evaluation tokens, dietary rules and the catalogue. Task 04 adds a persistent cart. Task 05 adds checkout, simulated delivery and cancellation. Commerce checks so far use local data.
 
-Remaining work includes hosted catalogue import, order services, all eight MCP tools, streaming chat, web UI, evaluations and deployment.
+Remaining work includes hosted catalogue import, all eight MCP tools, streaming chat, web UI, evaluations and deployment.
 
 Catalogue trade-offs: the city reference point is an approximate restaurant centroid, not an address; delivery speed is a documented constant (20 km/h) and distance is straight-line; a venue's fastest ETA depends on its eligible dishes while the destination, distance and per-dish travel time stay fixed for a given destination; search fetches a city's bounded catalogue (at most 500 dishes) rather than a global query.
 
