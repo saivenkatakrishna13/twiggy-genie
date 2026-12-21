@@ -1,0 +1,25 @@
+# Task 05 | Safe checkout and simulated delivery
+
+Follow the shared queue and checkpoint file. Use Task 04's cart, auth, unit pricing and version contract. Implement the services previewOrder, placeOrder, trackOrder and cancelOrder with typed REST routes. Later MCP wrappers must call these exact services. No actual payment, restaurant contact or delivery.
+
+## Confirmation and ownership
+
+- Add an ordered migration for order previews or confirmations, orders and immutable line snapshots. Use ownership constraints, row-level security and restricted write permissions for every table. Prevent direct SQL/API clients from creating orders or changing totals, states or approval flags. Use trusted database time for expiry. Derive all identities from authenticated context.
+- previewOrder must re-read the entire cart, profile and catalogue. Reject empty, incomplete, unsafe, unavailable or over-cap carts. Recheck inventory identifiers, city, restaurant, current prices, dietary rules and ETA. Return a clear itemized preview, rupee total, estimated delivery, expiry, approval requirements and an opaque server-generated confirmation_id. Generate it with established cryptographic randomness. Short lifetime such as five minutes. Never log IDs or put them in query strings. Bind the confirmation to owner, cart version, actual lines, prices, relevant profile and request constraints. Invalidate superseded or stale previews.
+- Standard flow is preview, explicit user approval, then place_order with that confirmation_id. Do not require a ninth tool, arbitrary extra password or extra mandatory parameter for a normal judge order. The Genie agent must gate the actual call in Task 07. An external MCP client is responsible for obtaining the human's approval before using the returned confirmation. Do not claim a bearer token alone proves a person said yes.
+- A total strictly greater than ₹2,000 needs a separate second approval. On the first approved place_order invocation, persist the pending second approval and return a typed confirmation_required result with a new short-lived challenge bound to the same order. Create no order yet. Only a distinct subsequent approved place_order with that fresh challenge can finish. Duplicate initial requests cannot count as the second approval. Preview and UI must show the high-value warning. A total of exactly ₹2,000 follows standard flow. Never accept a client boolean as both approvals.
+
+## Transactional integrity
+
+- placeOrder must reject a missing, guessed, foreign, expired, stale or consumed confirmation. Recheck against current trusted values inside a transaction, including changes to dish prices, closure, profile diet, allergies, cart lines and restrictions. Prevent races between validation and insertion. If TypeScript validates safety outside SQL, atomically compare the exact validated snapshot with locked current rows before committing and restrict execution to the trusted backend.
+- Consume the confirmation, insert one order and immutable lines, store timestamps and ETA, then clear and version the cart in the same transaction. A failure rolls back the whole operation. Enforce uniqueness in Postgres. Replaying a consumed ID cannot create another order or report a new successful placement. Document lock order. Never implement atomicity with separate unprotected HTTP writes.
+- Use snapshots for names, unit prices, quantities, total and ETA so catalogue edits cannot change order history. Never send raw internal credentials or database errors to clients.
+
+## Tracking and cancellation
+
+- Support authenticated preview and placement, own-order list, track by order ID and cancel by order ID. Validate route inputs. Return the same privacy-preserving missing response for foreign and nonexistent orders. Do not expose full addresses in logs or model output.
+- Simulate PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED with monotonic milestones fixed at placement. Calculate status from stored timestamps so cold starts are harmless. Use a clock parameter in tests only. Document the timeline and return next transition time for UI polling. Let the user cancel before preparation begins, or document another reasonable cutoff if existing code already specifies it. Re-evaluate cutoff atomically, keep CANCELLED terminal, and make repeat cancellation safe. Never accept client-supplied clock or state.
+
+## Acceptance checks
+
+Use local SQL tests, real service tests and route tests. Cover successful placement, wrong owner, missing/expired/replayed IDs, returning to the same cart after edits, price change, newly closed restaurant, changed dietary profile, zero items, ₹2,000 vs ₹2,001, first approval replay, rejected confirmation, transaction rollback and duplicate placement. Assert one order under competing attempts and no unintended cart clearing. Verify all status boundaries before, at and after transitions plus cancellation conflicts. Document which concurrency checks actually ran. Run npm run check and git diff --check, update handoff, then follow the queue.
