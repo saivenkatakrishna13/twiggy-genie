@@ -5,13 +5,16 @@ import { groqChatSettings } from "./groq";
 vi.mock("server-only", () => ({}));
 
 const send = vi.fn<typeof fetch>();
-const request = { ...groqChatSettings, prompt: "List vegetarian options" };
+const request = () => ({ ...groqChatSettings, prompt: "List vegetarian options" });
 beforeEach(() => {
   vi.stubEnv("GROQ_API_KEY", "test-only");
+  vi.stubEnv("GROQ_SERVICE_TIER", "");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubGlobal("fetch", send);
 });
 afterEach(() => {
   send.mockReset();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -23,12 +26,13 @@ function rejected(status: number, delay = "0") {
 }
 
 it("uses automatic capacity routing and recovers from 429 and 498", async () => {
+  vi.stubEnv("GROQ_SERVICE_TIER", "auto");
   send.mockResolvedValueOnce(rejected(429))
     .mockResolvedValueOnce(rejected(498))
     .mockResolvedValueOnce(Response.json({
       choices: [{ index: 0, message: { role: "assistant", content: "Dal" }, finish_reason: "stop" }],
     }));
-  expect((await generateText(request)).text).toBe("Dal");
+  expect((await generateText(request())).text).toBe("Dal");
   expect(send).toHaveBeenCalledTimes(3);
   for (const [, init] of send.mock.calls) {
     expect(JSON.parse(String(init?.body))).toMatchObject({
@@ -38,10 +42,26 @@ it("uses automatic capacity routing and recovers from 429 and 498", async () => 
   }
 });
 
+it("defaults to standard routing and logs quota headers once without secrets", async () => {
+  send.mockImplementation(async () => {
+    const response = rejected(429);
+    response.headers.set("x-ratelimit-remaining-requests", "0");
+    response.headers.set("x-ratelimit-remaining-tokens", "721");
+    response.headers.set("x-private", "test-only");
+    return response;
+  });
+  await expect(generateText(request())).rejects.toMatchObject({ statusCode: 429 });
+  expect(JSON.parse(String(send.mock.calls[0][1]?.body))).not.toHaveProperty("service_tier");
+  expect(console.warn).toHaveBeenCalledTimes(1);
+  expect(console.warn).toHaveBeenCalledWith("Groq rate limit reached (HTTP 429)", {
+    retryAfter: "0", requestsRemainingToday: "0", tokensRemainingThisMinute: "721",
+  });
+});
+
 it.each([[401, "0", 1], [429, "60", 1], [429, "0", 3], [498, "0", 3]])(
   "bounds retries for HTTP %i with Retry-After %s", async (status, delay, calls) => {
     send.mockImplementation(async () => rejected(status, delay));
-    await expect(generateText(request)).rejects.toMatchObject({ statusCode: status });
+    await expect(generateText(request())).rejects.toMatchObject({ statusCode: status });
     expect(send).toHaveBeenCalledTimes(calls);
   },
 );
@@ -52,7 +72,7 @@ it("stops waiting when the caller cancels", async () => {
     controller.abort();
     return rejected(429, "3");
   });
-  await expect(generateText({ ...request, abortSignal: controller.signal })).rejects.toThrow();
+  await expect(generateText({ ...request(), abortSignal: controller.signal })).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(1);
 });
 
@@ -63,6 +83,6 @@ it("streams once after a capacity rejection", async () => {
       headers: { "content-type": "text/event-stream" },
     }),
   );
-  expect(await streamText(request).text).toBe("Dal");
+  expect(await streamText(request()).text).toBe("Dal");
   expect(send).toHaveBeenCalledTimes(2);
 });

@@ -21,8 +21,17 @@ const fetchWithCapacityRetry: NonNullable<GroqProviderSettings["fetch"]> = async
   url, init,
 ) => {
   let remaining = MAX_TOTAL_WAIT_MS;
+  let reportedLimit = false;
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, init);
+    if (response.status === 429 && !reportedLimit) {
+      reportedLimit = true;
+      console.warn("Groq rate limit reached (HTTP 429)", {
+        retryAfter: response.headers.get("retry-after"),
+        requestsRemainingToday: response.headers.get("x-ratelimit-remaining-requests"),
+        tokensRemainingThisMinute: response.headers.get("x-ratelimit-remaining-tokens"),
+      });
+    }
     if (
       (response.status !== 429 && response.status !== 498) ||
       attempt >= MAX_RETRIES ||
@@ -39,9 +48,13 @@ const fetchWithCapacityRetry: NonNullable<GroqProviderSettings["fetch"]> = async
 
 const groq = createGroq({ fetch: fetchWithCapacityRetry });
 
-// Spread into generateText or streamText. Groq routes overflow to Flex when eligible.
+// Omit service_tier by default. Ineligible projects reject "auto" with HTTP 400.
 export const groqChatSettings = {
   model: groq("openai/gpt-oss-120b"),
-  providerOptions: { groq: { serviceTier: "auto" } },
+  get providerOptions() {
+    return process.env.GROQ_SERVICE_TIER === "auto"
+      ? { groq: { serviceTier: "auto" as const } }
+      : {};
+  },
   maxRetries: 0, // Avoid multiplying the retries above with SDK retries.
 } as const;
