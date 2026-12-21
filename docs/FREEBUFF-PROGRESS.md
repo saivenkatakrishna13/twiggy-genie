@@ -4,11 +4,11 @@ Use this file for handoffs across sessions. Read docs/FREEBUFF-QUEUE.md first. K
 
 ## Resume here
 
-Verify Task 03 completion in the working tree before starting Task 04. Tasks 01 and 02 passed local review. The hosted profiles migration was verified. Hosted auth, evaluation provisioning and all later hosted checks remain separate.
+Tasks 01–03 passed local review. Only the profiles migration has been verified on the hosted database. Hosted commerce checks are pending.
 
 | Task | Status | Last check | Next action |
 | --- | --- | --- | --- |
-| 03 Catalogue | Verify current work | Pending | Check local import, menu and search |
+| 03 Catalogue | LOCAL PASS | npm run check; catalogue validate/verify | None |
 | 04 Cart | Pending | — | Read docs/FREEBUFF-04.md |
 | 05 Orders | Pending | — | Read docs/FREEBUFF-05.md |
 | 06 MCP | Pending | — | Read docs/FREEBUFF-06.md |

@@ -159,7 +159,7 @@ Known limitations and operational notes:
 
 ## Food safety rules (groundwork)
 
-`src/lib/commerce/safety.ts` provides pure dietary and allergen checks for the future search, menu, cart and checkout services. It performs no network, database or model calls, and is independent of the catalogue import.
+`src/lib/commerce/safety.ts` provides pure dietary and allergen checks for search and ordering. It performs no network, database or model calls, and is independent of the catalogue import.
 
 - `DishSafety` holds a stable id, explicit food classification, Jain-friendly status and declared allergens. A `null` classification or `null` allergens means missing metadata; `allergens: []` means a known empty list. Unknown classifications fail with `SAFETY_DATA_MISSING`.
 - `checkDishSafety(dish, context)` returns a typed decision with `SAFE`, `DIET_MISMATCH`, `ALLERGEN_CONFLICT`, `PROFILE_INCOMPLETE` or `SAFETY_DATA_MISSING`. `filterSafeDishes` uses the same function for candidate filtering.
@@ -168,9 +168,116 @@ Known limitations and operational notes:
 - Additional request restrictions only narrow the stored profile: request allergens are added to stored allergies, and the request diet is checked in addition to the stored diet. No stored restriction can be loosened.
 - Only structured safety fields are read. Restaurant descriptions, menu titles and model text cannot change a result; the tests include a hostile description fixture.
 
-Future integration (not implemented yet): search and menu reads filter candidates with `filterSafeDishes`; `add_to_cart`, `preview_order` and `place_order` call `checkDishSafety` server-side with the stored profile plus any current request restrictions before changing a cart or order. The cart and checkout services do not exist yet, so they do not enforce these rules today.
+Search and menu services call `checkDishSafety` before returning matches.
 
 The eval, bearer and safety tests use fake credentials, synthetic fixtures and a stubbed Supabase HTTP boundary built around the real SDK. They contact no live service. `npm test` keeps the PGlite RLS test passing.
+
+## Catalogue import, restaurant search and menus (Task 03)
+
+Task 03 adds the official catalogue migration, offline validation, explicit import, two read-only routes and shared services for future MCP tools.
+
+Migration path: `supabase/migrations/20261222000000_create_catalogue.sql`. It creates the `public.dish_veg_type` enum (`veg`, `egg`, `nonveg`), `public.restaurants` and `public.dishes` tables, primary and foreign keys, checks for IDs, coordinates, ratings, hours, price band, spice 0–5, integer INR prices, prep time and the seven allergen labels (`dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`), plus indexes on city/open state and restaurant/price. RLS is enabled; `authenticated` has select only with read policies; `anon`, `public` and all write grants are revoked. Raw restaurant descriptions stay in the table but are never selected for search or menu responses. Apply it once to a fresh database (local or hosted) through your normal migration process; the hosted import is not run by this repository task.
+
+Official data: `data/twiggy_genie_v1/restaurants.json` and `dishes.json` are the canonical inputs (kept out of Git). CSV files are duplicates and `intents.json` is never a production source. IDs are kept as text (`R001`, `D0001`), prices as integer INR, and `spice_level` supports 0–5, including the 430 official dishes at 0. An empty allergen array means a known empty list; a missing field is rejected. `veg_type` maps explicitly to the safety module: `veg` to `vegetarian`, `egg` to `egg`, `nonveg` to `nonvegetarian`. Unknown safety values fail closed.
+
+Commands:
+
+```sh
+# Offline validation of the official release (no database needed)
+npm run catalogue:validate
+
+# Explicit import into a chosen database. Set the server-side variable first.
+SUPABASE_DB_URL="postgresql://user:pass@host:5432/postgres" npm run catalogue:import
+
+# Full local PGlite verification: both migrations, import twice, counts, constraints, RLS
+npm run catalogue:verify
+```
+
+`SUPABASE_DB_URL` is documented in `.env.example` and is never read by the web app or committed. The import validates the full input before any write, then runs one transaction with batched parameterized upserts (`on conflict (id) do update`). A second import updates rows by ID without duplicates. Any failure rolls back and reports an error with no partial catalogue. `npm run catalogue:verify` uses a disposable in-memory PostgreSQL (PGlite), applies both migrations, imports the official data twice and checks counts (120 restaurants, 6 cities × 20, 3,000 dishes, 25 per restaurant, 111 open, 9 closed, 430 spice-zero), constraints, least-privilege reads, rejected writes and D0001 belonging to R001. It fails clearly when the official files are missing. Regular tests use synthetic fixtures and skip the optional official-data test when that folder is absent.
+
+### Read endpoints
+
+`GET /api/restaurants` (search) and `GET /api/restaurants/[restaurantId]/menu` (menu). Both use the verified cookie session for browsers and `requireBearer` when an `Authorization` header is present. A malformed bearer never falls back to cookies. Preferences come from the signed-in user's own profile through their scoped publishable-key client. Responses are personalized and sent with `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. No caller-supplied user id, role, price override or admin key is accepted.
+
+Query parameters (units in names):
+
+- `q` — restaurant or dish name text search (trimmed, mixed case and extra spaces normalized).
+- `cuisine` — restaurant cuisine text (search only).
+- `diet` — `veg`, `jain`, `eggetarian` or `nonveg`; it only narrows the stored profile diet, never relaxes it.
+- `vegetarianOnly` — `true` or `false`; `true` keeps only `veg` dishes.
+- `excludeAllergens` — comma-separated labels or aliases (for example `peanut,tree_nut`), added to stored allergies.
+- `minPriceInr`, `maxPriceInr` — whole INR, 1–100000. An explicit `maxPriceInr` is always kept. The profile's `defaultBudgetInr` is used only when no explicit cap is given. Output includes `budget: {explicitMaxPriceInr, storedDefaultBudgetInr, effectiveMaxPriceInr}`. Only the explicit limit filters dishes. Without it, the stored budget gives affordable dishes and restaurants priority.
+- `minRating` — minimum restaurant rating, 0–5 (search only).
+- `minSpiceLevel` — whole number 0–5.
+- `maxEtaMinutes` — whole minutes, 0–1000.
+- `lat` and `lng` — paired decimal coordinates (0 is valid). Send both or neither.
+- `page` — default 1, max 10000.
+- `pageSize` — search default 10, max 20; menu default 25, max 50.
+
+Unknown, duplicate or malformed query parameters are rejected with `400 validation_error`. All dish-level filters apply to the same dish. A restaurant is included only when at least one eligible dish exists; price range, fastest ETA, count and sample dishes (up to 5) come only from eligible dishes. Within each budget group, restaurants sort by descending rating then ID. Menu and sample dishes sort by ID within each group. Filters run before slicing pages, so paging is stable. A city has at most 500 dishes; search fetches the city's restaurants in one bounded query and dishes in chunks of 10 restaurants (limit 300 per chunk) to avoid N+1 queries and silent PostgREST truncation. One menu request issues one bounded dishes query (limit 100). Descriptions are omitted from all output.
+
+Search excludes `is_open = false`. Menus outside the profile city remain visible with `orderable: false`. A known closed restaurant returns `200` on its menu with `status: "closed"`, `orderable: false`, a clear message and its safely filtered dishes. Official `is_open` is authoritative; `openHours` is kept for display, and `src/lib/catalogue/opening.ts` handles same-day and overnight ranges such as `18:00-02:00` without using the server timezone.
+
+ETA helper `src/lib/catalogue/eta.ts`: Haversine distance with Earth radius 6371.0088 km, assumed average delivery speed 20 km/h, travel minutes rounded up, and `etaMinutes = prep_minutes + travelMinutes`. `distanceKm` is rounded to two decimals. When `lat`/`lng` are supplied, the destination is exact (`source: "coordinates"`, `approximate: false`). Otherwise the destination is the centroid of all restaurants in the profile city (`source: "city_centroid"`, `approximate: true`); it is labelled approximate and is not an exact address. No paid mapping API is used. The destination, distance and travel time do not change with filters or pages; each dish's ETA is fixed for a destination, and a restaurant's fastest ETA uses its eligible dishes.
+
+Example with fake bearer credentials:
+
+```sh
+curl -i "http://localhost:3000/api/restaurants?diet=veg&cuisine=South%20Indian&maxPriceInr=300&page=1&pageSize=5" \
+  -H 'Authorization: Bearer <eval-access-token>'
+
+curl -i "http://localhost:3000/api/restaurants/R001/menu?maxPriceInr=400" \
+  -H 'Authorization: Bearer <eval-access-token>'
+```
+
+Search response shape:
+
+```json
+{
+  "city": "Pune",
+  "destination": { "source": "city_centroid", "approximate": true, "lat": 18.52135, "lng": 73.855425 },
+  "budget": { "explicitMaxPriceInr": 300, "storedDefaultBudgetInr": 500, "effectiveMaxPriceInr": 300 },
+  "results": [
+    {
+      "id": "R017",
+      "name": "Masala Kitchen 17",
+      "city": "Pune",
+      "cuisine": "North Indian",
+      "rating": 4.7,
+      "priceBand": 2,
+      "isOpen": true,
+      "openHours": "10:00-23:00",
+      "distanceKm": 1.24,
+      "etaMinutes": 14,
+      "matchingDishCount": 4,
+      "minPriceInr": 120,
+      "maxPriceInr": 280,
+      "sampleDishes": [
+        {
+          "id": "D0401",
+          "restaurantId": "R017",
+          "name": "Example Dish",
+          "vegType": "veg",
+          "jainFriendly": false,
+          "spiceLevel": 0,
+          "allergens": [],
+          "priceInr": 120,
+          "prepMinutes": 10,
+          "rating": 4.2,
+          "etaMinutes": 14
+        }
+      ]
+    }
+  ],
+  "page": { "page": 1, "pageSize": 5, "total": 1, "totalPages": 1, "hasNextPage": false }
+}
+```
+
+(The dish and numbers above are illustrative shape only; real results depend on the stored data and coordinates.)
+
+The menu response replaces `results` with `restaurant`, `status`, `orderable`, `message` and `dishes`, and uses a `page` count over dishes. Responses are validated with strict output schemas before sending.
+
+Status codes and distinctions: `200` with empty `results` and `destination: null` when no restaurant matches (for example an unknown city); `400 profile_incomplete` with safe field details asking for missing `city` or `diet`; `400 city_reference_unavailable` when a menu request has no coordinates and the profile city has no restaurants; `401 unauthenticated`; `404 profile_not_found`; `404 restaurant_not_found`; `429 rate_limited`; `503 auth_unavailable` or `503 catalogue_unavailable`. Logs contain only safe error codes, never provider messages, profiles or credentials.
 
 ## Progress
 
@@ -179,7 +286,8 @@ The eval, bearer and safety tests use fake credentials, synthetic fixtures and a
 - [x] [Evaluation tokens, bearer authentication and food safety rules](docs/FREEBUFF-02.md) verified locally
 - [x] Applied and verified the hosted profiles migration
 - [ ] Live auth and evaluation token checks
-- [ ] Official data import, commerce and isolation tests
+- [x] Local catalogue import, search, menus and ETA
+- [ ] Hosted catalogue import, commerce and isolation tests
 - [ ] Remote MCP and confirmation checks
 - [ ] Genie chat, live cart and tracking
 - [ ] 25+ evaluations, deployment and submission checks
@@ -193,3 +301,4 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Codex integrated Groq request handling, reviewed authentication, tightened request parsing and added PostgreSQL policy and SSR session tests.
 - Freebuff implemented Task 02: public evaluation token route with isolated Supabase provisioning and cleanup, shared bearer authentication helper, pure dietary and allergen safety rules, fake-HTTP SDK tests and documentation.
 - Codex reviewed Task 02, added tests for allergen restrictions and profile throttling, and verified the catalogue input counts.
+- Freebuff implemented Task 03: official catalogue validation, explicit transactional import, catalogue migration with RLS and least privilege, shared search/menu services with safety and ETA, read-only API routes, PGlite import/RLS tests, fake-HTTP service and route tests, and full local dataset verification.

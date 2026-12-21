@@ -25,6 +25,34 @@ export type FakeProfileRow = {
   updated_at: string;
 };
 
+export type FakeRestaurantRow = {
+  id: string;
+  name: string;
+  city: string;
+  city_normalized: string;
+  cuisine: string;
+  description: string;
+  lat: number;
+  lng: number;
+  rating: number;
+  open_hours: string;
+  is_open: boolean;
+  price_band: number;
+};
+
+export type FakeDishRow = {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  veg_type: string;
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  price_inr: number;
+  prep_minutes: number;
+  rating: number;
+};
+
 export type FakeTokenRecord = {
   userId: string;
   expiresAt: number;
@@ -41,6 +69,8 @@ export type FakeCall = {
 export type FakeSupabaseState = {
   users: Map<string, FakeUserRecord>;
   profiles: Map<string, FakeProfileRow>;
+  restaurants: Map<string, FakeRestaurantRow>;
+  dishes: Map<string, FakeDishRow>;
   tokens: Map<string, FakeTokenRecord>;
   calls: FakeCall[];
   deletedUserIds: string[];
@@ -75,6 +105,8 @@ export type FakeSupabaseOptions = {
     verify: FakeHandler;
     profileUpsert: FakeHandler;
     profileSelect: FakeHandler;
+    restaurantSelect: FakeHandler;
+    dishSelect: FakeHandler;
     adminGetUser: FakeHandler;
     adminDelete: FakeHandler;
   }>;
@@ -156,6 +188,8 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
   const state: FakeSupabaseState = {
     users: new Map(),
     profiles: new Map(),
+    restaurants: new Map(),
+    dishes: new Map(),
     tokens: new Map(),
     calls: [],
     deletedUserIds: [],
@@ -186,6 +220,21 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     state.users.set(user.id, user);
     state.profiles.set(user.id, emptyProfile(user.id));
     return user;
+  }
+
+  function addRestaurant(row: FakeRestaurantRow): FakeRestaurantRow {
+    const id = row.id;
+    const cityNormalized =
+      row.city_normalized ?? row.city.trim().replace(/\s+/g, " ").toLowerCase();
+    const stored: FakeRestaurantRow = { ...row, city_normalized: cityNormalized };
+    state.restaurants.set(id, stored);
+    return stored;
+  }
+
+  function addDish(row: FakeDishRow): FakeDishRow {
+    const stored: FakeDishRow = { ...row, allergens: [...row.allergens] };
+    state.dishes.set(row.id, stored);
+    return stored;
   }
 
   function resolveToken(token: string | undefined): FakeUserRecord | undefined {
@@ -479,6 +528,92 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
       );
     }
 
+    if ((path === "/rest/v1/restaurants" || path === "/rest/v1/dishes") && method === "GET") {
+      if (headers.get("apikey") !== publishableKey) {
+        return Response.json(errorBody("no_authorization", "Provider diagnostic: publishable key required"), {
+          status: 401,
+        });
+      }
+      const user = resolveToken(token);
+      if (!user) {
+        return Response.json(errorBody("PGRST301", "Provider diagnostic: invalid bearer"), {
+          status: 401,
+        });
+      }
+      context.userId = user.id;
+      const isRestaurants = path === "/rest/v1/restaurants";
+      const override = await runOverride(
+        isRestaurants ? overrides.restaurantSelect : overrides.dishSelect,
+        context,
+      );
+      if (override) {
+        return override;
+      }
+
+      const source = isRestaurants
+        ? ([...state.restaurants.values()] as unknown as Record<string, unknown>[])
+        : ([...state.dishes.values()] as unknown as Record<string, unknown>[]);
+      let rows = source.map((row) => ({ ...row }));
+
+      const filterKeys = isRestaurants ? ["id", "city_normalized"] : ["id", "restaurant_id"];
+      for (const key of filterKeys) {
+        const value = requestUrl.searchParams.get(key);
+        if (!value) continue;
+        if (value.startsWith("eq.")) {
+          const target = value.slice(3);
+          rows = rows.filter((row) => row[key] === target);
+        } else if (value.startsWith("in.(") && value.endsWith(")")) {
+          const list = value
+            .slice(4, -1)
+            .split(",")
+            .map((item) => item.replace(/^"|"$/g, ""));
+          rows = rows.filter((row) => list.includes(String(row[key])));
+        } else {
+          return Response.json(errorBody("PGRST100", "Provider diagnostic: unsupported filter"), {
+            status: 400,
+          });
+        }
+      }
+
+      const order = requestUrl.searchParams.get("order");
+      if (order) {
+        const [field, direction] = order.split(".");
+        rows = [...rows].sort((a, b) => {
+          const left = String(a[field] ?? "");
+          const right = String(b[field] ?? "");
+          const cmp = left < right ? -1 : left > right ? 1 : 0;
+          return direction === "desc" ? -cmp : cmp;
+        });
+      }
+
+      const limitRaw = requestUrl.searchParams.get("limit");
+      if (limitRaw && /^\d+$/.test(limitRaw)) {
+        rows = rows.slice(0, Number(limitRaw));
+      }
+
+      const select = requestUrl.searchParams.get("select");
+      if (select) {
+        const columns = select
+          .split(",")
+          .map((column) => column.trim())
+          .filter((column) => column.length > 0);
+        rows = rows.map((row) =>
+          Object.fromEntries(columns.map((column) => [column, row[column]])),
+        );
+      }
+
+      const accept = headers.get("accept") ?? "";
+      if (accept.includes("application/vnd.pgrst.object+json")) {
+        if (rows.length !== 1) {
+          return Response.json(errorBody("PGRST116", "Provider diagnostic: expected one row"), {
+            status: 406,
+          });
+        }
+        return Response.json(rows[0]);
+      }
+      return Response.json(rows);
+    }
+
     return Response.json(errorBody("not_found", "Unexpected fake Supabase request"), {
       status: 404,
     });
@@ -488,6 +623,8 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
     fetch: fetchImpl,
     state,
     addUser,
+    addRestaurant,
+    addDish,
     url,
     publishableKey,
     secretKey,

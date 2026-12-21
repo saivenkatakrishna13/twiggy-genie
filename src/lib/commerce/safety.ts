@@ -3,7 +3,13 @@ import { normalizeAllergenList, type Diet } from "@/lib/profile/schema";
 // Pure food safety rules for future search, menu, cart and checkout services.
 // This module has no network, database or model dependency.
 
-export const KNOWN_FOOD_CLASSIFICATIONS = ["vegetarian", "egg", "meat", "fish"] as const;
+export const KNOWN_FOOD_CLASSIFICATIONS = [
+  "vegetarian",
+  "egg",
+  "nonvegetarian",
+  "meat",
+  "fish",
+] as const;
 export type KnownFoodClassification = (typeof KNOWN_FOOD_CLASSIFICATIONS)[number];
 export type FoodClassification = KnownFoodClassification | "unknown";
 

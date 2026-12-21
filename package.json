@@ -10,6 +10,9 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:rls": "psql \"${SUPABASE_DB_URL:?Set SUPABASE_DB_URL to a disposable local database}\" -v ON_ERROR_STOP=1 -f supabase/tests/profiles_rls.sql",
+    "catalogue:validate": "tsx scripts/catalogue-validate.ts",
+    "catalogue:import": "tsx scripts/catalogue-import.ts",
+    "catalogue:verify": "tsx scripts/catalogue-verify.ts",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
@@ -27,12 +30,15 @@
     "@electric-sql/pglite": "^0.6.3",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "eslint": "^9.39.5",
     "eslint-config-next": "^16.5.3",
+    "pg": "^8.23.1",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }

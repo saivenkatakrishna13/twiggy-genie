@@ -16,14 +16,17 @@ Set one fresh server-side `GROQ_API_KEY` in the deployment environment. When imp
 
 Standard service is the default. Only set `GROQ_SERVICE_TIER=auto` for projects eligible for [Flex capacity](https://console.groq.com/docs/service-tiers). On HTTP 429, the server logs one warning per model call with the available retry and quota headers. The transport retries only HTTP 429 and 498 before a stream starts. It respects Retry-After, waits at most five seconds in total and retries at most twice. If capacity is still unavailable, surface a temporary error. Never replay a tool or order to recover a chat stream.
 
-## Trust boundaries (implemented in Tasks 01–02)
+## Trust boundaries (implemented in Tasks 01–03)
 
 - Browser routes `/api/auth/*` and `/api/profile`: cookie session verified with Supabase Auth on every protected request. Writes reject cross-site requests. User identity comes only from the verified session; ids in bodies are rejected. These routes use the publishable key only.
 - Evaluation provisioning `POST /api/eval/token`: public, with no cookie session and no required `Origin`. Strict Zod validation and body limits run before any privileged work. `SUPABASE_SECRET_KEY` is server-only and read lazily per provisioning request. The admin client creates one new isolated user only; sign-in and profile writes use separate publishable-key clients scoped to that new user's token, with RLS active. Cleanup uses only the id returned by that request's successful create call. Success returns only the access token with `Cache-Control: no-store`; logs contain safe codes only. No MCP transport exists yet.
 - Bearer helper `requireBearer` for future `/mcp`: reads only `Authorization: Bearer`, verifies the token through Supabase Auth `getUser(token)`, and returns the verified user plus a request-scoped Supabase client using that exact token and the publishable key for database queries. It never accepts query tokens, never falls back to cookies, and never uses the admin key. Unauthorized responses use a Bearer challenge; throttling is `429`, outages `503`.
 - Profile rows: RLS allows only authenticated owners to select, insert or update rows where `auth.uid() = id`, with both existing-row and new-row checks. Anonymous roles and deletes are denied; deletion follows the auth user cascade.
 - Food safety rules `src/lib/commerce/safety.ts`: pure deterministic code with no LLM, network or database. Only structured safety fields are read; descriptions, menu titles and model text cannot change a decision. Missing metadata and missing diet fail closed. Request restrictions only narrow stored diet and allergies.
-- Future commerce functions, catalogue data, MCP handlers and chat UI are not implemented yet. The safety module is groundwork; no cart or checkout service currently enforces it.
+- Catalogue reads `GET /api/restaurants` and `GET /api/restaurants/[restaurantId]/menu`: same cookie-or-bearer authentication as above (malformed bearer never falls back to cookies). Profile reads and catalogue reads use the same scoped publishable-key client with RLS; no admin key is used. Catalogue tables allow authenticated select only. Raw restaurant descriptions are never selected. All dish-level filters (diet, allergies, price, spice, ETA, text) apply to the same dish; results, prices, samples and fastest ETA use eligible dishes only. Responses are private, no-store and validated with strict schemas.
+- Catalogue import `npm run catalogue:import`: validates the full official JSON offline first, then runs one transaction with parameterized batched upserts. Database credentials come only from server-side `SUPABASE_DB_URL`, which the web app never reads. Any failure rolls back. `npm run catalogue:verify` runs the same import logic twice on PGlite with both migrations, counts, constraints, RLS and rejected writes.
+- ETA `src/lib/catalogue/eta.ts`: pure Haversine distance (Earth radius 6371.0088 km), assumed 20 km/h delivery speed, rounded-up travel minutes, `prep_minutes + travel`. Coordinates are used when both `lat` and `lng` are sent; otherwise the centroid of all restaurants in the profile city is used and marked approximate. No paid mapping API, no server-timezone dependency.
+- Future MCP handlers, agent loop and chat UI are not yet implemented. MCP wrappers must call `addToCart`, `viewCart`, `previewOrder`, `placeOrder`, `trackOrder`, `listOrders`, `cancelOrder` and catalogue services directly.
 
 ## Evaluation token request flow (implemented)
 
@@ -47,9 +50,11 @@ Use Supabase Postgres for restaurants, dishes, profiles, carts, cart items, conf
 
 ## Implemented and future scope
 
-Implemented through Task 02: Next.js foundation, auth routes and profiles with RLS, evaluation token provisioning with isolated bearer credentials, shared bearer verification helper, and pure dietary/allergen safety rules.
+Tasks 01–03 cover auth, profiles, evaluation tokens, dietary rules and the catalogue. Commerce checks so far use local data.
 
-Future stages: official catalogue import after inspecting real data, commerce services and carts/orders, all eight MCP tools, streaming chat and cart UI, evaluations, deployment and submission. The food safety rules will be connected to search, `add_to_cart`, `preview_order` and `place_order` in those later stages; they are not enforced by a cart today.
+Remaining work includes hosted catalogue import, cart services, order services, all eight MCP tools, streaming chat, web UI, evaluations and deployment.
+
+Catalogue trade-offs: the city reference point is an approximate restaurant centroid, not an address; delivery speed is a documented constant (20 km/h) and distance is straight-line; a venue's fastest ETA depends on its eligible dishes while the destination, distance and per-dish travel time stay fixed for a given destination; search fetches a city's bounded catalogue (at most 500 dishes) rather than a global query.
 
 ## Implementation and review
 
