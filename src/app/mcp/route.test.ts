@@ -229,7 +229,12 @@ function firstText(result: unknown): string {
 
 function payloadOf(result: unknown): Record<string, unknown> {
   const parsed = JSON.parse(firstText(result)) as Record<string, unknown>;
-  expect((result as ToolResultLike).structuredContent).toEqual(parsed);
+  if ((result as ToolResultLike).isError) {
+    // Error results carry only text so strict output schemas stay valid.
+    expect((result as ToolResultLike).structuredContent).toBeUndefined();
+  } else {
+    expect((result as ToolResultLike).structuredContent).toEqual(parsed);
+  }
   return parsed;
 }
 
@@ -441,6 +446,25 @@ describe("MCP Streamable HTTP endpoint", () => {
       arguments: {},
     });
     expect(unknown.isError).toBe(true);
+  });
+
+  it("returns business errors after tools/list without a client output-schema failure", async () => {
+    const harness = await createHarness();
+    const client = await clientFor(harness, harness.tokenA);
+    // Listing tools caches each output schema in the official SDK client,
+    // which then validates every structuredContent response.
+    await client.listTools();
+
+    const missingRestaurant = await client.callTool({
+      name: "get_menu",
+      arguments: { restaurant_id: "R999" },
+    });
+    expect(missingRestaurant.isError).toBe(true);
+    expect(errorCodeOf(missingRestaurant)).toBe("restaurant_not_found");
+
+    const emptyPreview = await client.callTool({ name: "preview_order", arguments: {} });
+    expect(emptyPreview.isError).toBe(true);
+    expect(errorCodeOf(emptyPreview)).toBeTruthy();
   });
 
   it("keeps two users' carts separate and runs preview, placement, tracking and cancellation", async () => {

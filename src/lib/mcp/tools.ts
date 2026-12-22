@@ -75,10 +75,12 @@ function errorResult(
   details?: ToolErrorDetails,
 ): CallToolResult {
   const error = { code, message, ...(details ? { details } : {}) };
+  // Error results omit structuredContent. The MCP SDK client validates any
+  // structuredContent against the tool's success outputSchema even when
+  // isError is true, which turns business errors into protocol errors.
   return {
     isError: true,
     content: [{ type: "text", text: JSON.stringify({ error }) }],
-    structuredContent: { error },
   };
 }
 
