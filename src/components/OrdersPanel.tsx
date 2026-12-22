@@ -21,6 +21,9 @@ import {
   OrderTimeline,
   timelineFromOrder,
 } from "@/components/OrderTimeline";
+import { DishArt } from "@/components/DishArt";
+import { Button, StatusNotice } from "@/components/ui";
+import { RefreshIcon } from "@/components/Icons";
 
 const POLL_MS = 10_000;
 
@@ -40,10 +43,10 @@ type OrdersPanelProps = {
 };
 
 function statusClass(status: string): string {
-  if (status === "CANCELLED") return "bg-red-100 text-red-900";
-  if (status === "DELIVERED") return "bg-leaf/15 text-leaf-dark";
-  if (status === "OUT_FOR_DELIVERY") return "bg-orange-100 text-orange-950";
-  return "bg-ivory text-ink";
+  if (status === "CANCELLED") return "bg-danger-soft text-danger";
+  if (status === "DELIVERED") return "bg-success-soft text-success";
+  if (status === "OUT_FOR_DELIVERY") return "bg-warning-soft text-warning";
+  return "bg-canvas-deep text-ink";
 }
 
 export function OrdersPanel({
@@ -115,8 +118,7 @@ export function OrdersPanel({
   const hasActiveOrders = (orders ?? []).some((order) => !isTerminalStatus(order.status));
 
   // Poll the order list only while an order is active. Pause when the tab is
-  // hidden, resume on return, and clean up on unmount. This is timed refresh,
-  // not a push transport.
+  // hidden, resume on return, and clean up on unmount. Terminal states stop.
   useEffect(() => {
     if (!hasActiveOrders || !active) return;
     let stopped = false;
@@ -302,9 +304,7 @@ export function OrdersPanel({
     setCancelConfirm(false);
     setOrders((previous) =>
       previous
-        ? previous.map((item) =>
-            item.id === order.id ? { ...item, status: order.status } : item,
-          )
+        ? previous.map((item) => (item.id === order.id ? { ...item, status: order.status } : item))
         : previous,
     );
     previousStatuses.current.set(order.id, order.status);
@@ -314,65 +314,54 @@ export function OrdersPanel({
   const activeCount = (orders ?? []).filter((order) => !isTerminalStatus(order.status)).length;
 
   return (
-    <section aria-labelledby="orders-heading" className="mx-auto w-full max-w-3xl space-y-4">
+    <section aria-labelledby="orders-heading" className="animate-rise mx-auto w-full max-w-4xl space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 id="orders-heading" className="text-xl font-bold tracking-tight sm:text-2xl">
+          <h2 id="orders-heading" className="font-display text-[28px] font-semibold leading-tight tracking-tight sm:text-[32px]">
             Your orders
           </h2>
-          <p className="mt-1 text-sm leading-relaxed text-muted">
-            Delivery is simulated for this demo. Active orders refresh every 10 seconds while this
-            tab is visible; this is timed polling, not a live push connection.
+          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-secondary">
+            Delivery is simulated for this demo. Active orders refresh every 10 seconds while this tab is visible; this is timed polling, not a live push connection.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void refreshList()}
-          className="min-h-10 rounded-xl border border-line bg-paper px-4 py-2 text-sm font-semibold text-ink hover:bg-white"
-        >
+        <Button variant="secondary" size="sm" onClick={() => void refreshList()}>
+          <RefreshIcon className="h-4 w-4" />
           Refresh now
-        </button>
+        </Button>
       </div>
 
       {listLoading && !orders ? (
-        <p role="status" className="rounded-2xl border border-line bg-paper p-5 text-sm text-muted">
+        <p role="status" className="rounded-[20px] border border-line bg-surface p-5 text-sm text-secondary">
           Loading your orders…
         </p>
       ) : null}
 
       {listError ? (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+        <StatusNotice tone="error">
           <p className="font-semibold">{listError.message}</p>
-          <button
-            type="button"
-            onClick={() => void refreshList()}
-            className="mt-2 min-h-9 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-semibold text-red-900 hover:bg-red-100"
-          >
+          <Button variant="secondary" size="sm" onClick={() => void refreshList()} className="mt-2">
             Try again
-          </button>
-        </div>
+          </Button>
+        </StatusNotice>
       ) : null}
 
       {orders && orders.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-line bg-paper p-6">
-          <p className="font-semibold">No orders yet.</p>
-          <p className="mt-1 text-sm leading-relaxed text-muted">
+        <div className="flex flex-col items-center rounded-[20px] border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
+          <DishArt name="" className="h-24 w-24" />
+          <p className="mt-4 font-display text-xl font-semibold tracking-tight">No orders yet.</p>
+          <p className="mt-1 max-w-md text-sm leading-relaxed text-secondary">
             When you place an order from the cart or through Genie chat, it will appear here.
           </p>
-          <button
-            type="button"
-            onClick={onBrowse}
-            className="mt-4 min-h-11 rounded-xl bg-carrot px-5 py-2.5 text-sm font-semibold text-white hover:bg-carrot-dark"
-          >
+          <Button onClick={onBrowse} className="mt-4">
             Browse restaurants
-          </button>
+          </Button>
         </div>
       ) : null}
 
       {orders && orders.length > 0 ? (
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
           <div>
-            <p className="mb-2 px-1 text-xs text-muted">
+            <p className="mb-2 px-1 text-xs text-secondary">
               {orders.length} {orders.length === 1 ? "order" : "orders"} ·{" "}
               {activeCount > 0 ? `${activeCount} active` : "all finished"}
             </p>
@@ -382,14 +371,16 @@ export function OrdersPanel({
                 return (
                   <li key={order.id}>
                     <div
-                      className={`rounded-2xl border p-4 ${
-                        isSelected ? "border-leaf bg-paper shadow-sm" : "border-line bg-paper"
+                      className={`rounded-[20px] border p-4 transition-colors ${
+                        isSelected
+                          ? "border-leaf bg-surface shadow-card"
+                          : "border-line bg-surface hover:border-line-strong"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate font-bold tracking-tight">{order.restaurant.name}</p>
-                          <p className="mt-0.5 text-xs text-muted">
+                          <p className="tnum mt-0.5 text-xs text-secondary">
                             {formatDateTime(order.placedAt)} · {order.totalUnits}{" "}
                             {order.totalUnits === 1 ? "item" : "items"}
                           </p>
@@ -401,12 +392,12 @@ export function OrdersPanel({
                         </span>
                       </div>
                       <div className="mt-3 flex items-center justify-between gap-3">
-                        <p className="text-sm font-bold">{formatInr(order.totalInr)}</p>
+                        <p className="tnum text-sm font-bold">{formatInr(order.totalInr)}</p>
                         <button
                           type="button"
                           onClick={() => void openOrder(order.id)}
                           aria-pressed={isSelected}
-                          className="min-h-10 rounded-xl bg-ink px-4 py-2 text-sm font-semibold text-ivory hover:bg-leaf-dark"
+                          className="pressable min-h-10 rounded-xl bg-ink px-4 py-2 text-sm font-semibold text-canvas hover:opacity-90"
                         >
                           {isSelected ? "Viewing" : "Track order"}
                         </button>
@@ -420,38 +411,41 @@ export function OrdersPanel({
 
           <div aria-live="off">
             {selectedId === null ? (
-              <div className="rounded-2xl border border-dashed border-line bg-paper p-5 text-sm text-muted">
+              <div className="rounded-[20px] border border-dashed border-line-strong bg-surface p-5 text-sm text-secondary">
                 Select an order to see its status timeline.
               </div>
             ) : null}
 
             {selectedId !== null && detailLoading ? (
-              <p role="status" className="rounded-2xl border border-line bg-paper p-5 text-sm text-muted">
+              <p role="status" className="rounded-[20px] border border-line bg-surface p-5 text-sm text-secondary">
                 Loading order details…
               </p>
             ) : null}
 
             {detailError ? (
-              <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+              <StatusNotice tone="error">
                 <p className="font-semibold">{detailError.message}</p>
-                <button
-                  type="button"
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => {
                     if (selectedId) void openOrder(selectedId);
                   }}
-                  className="mt-2 min-h-9 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-semibold text-red-900 hover:bg-red-100"
+                  className="mt-2"
                 >
                   Try again
-                </button>
-              </div>
+                </Button>
+              </StatusNotice>
             ) : null}
 
             {selected && selected.id === selectedId ? (
-              <article className="rounded-2xl border border-line bg-paper p-5 shadow-sm">
+              <article className="animate-fade rounded-[20px] border border-line bg-surface p-5 shadow-card">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-lg font-bold tracking-tight">{selected.restaurant.name}</h3>
-                    <p className="mt-0.5 text-xs text-muted">
+                    <h3 className="font-display text-xl font-semibold tracking-tight">
+                      {selected.restaurant.name}
+                    </h3>
+                    <p className="tnum mt-0.5 text-xs text-secondary">
                       Order {selected.id.slice(0, 8)} · placed {formatDateTime(selected.timeline.placedAt)}
                     </p>
                   </div>
@@ -464,12 +458,12 @@ export function OrdersPanel({
 
                 <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
                   <div>
-                    <dt className="text-xs text-muted">Total</dt>
-                    <dd className="font-bold">{formatInr(selected.totalInr)}</dd>
+                    <dt className="text-xs text-secondary">Total</dt>
+                    <dd className="tnum font-bold">{formatInr(selected.totalInr)}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-muted">Estimated arrival</dt>
-                    <dd className="font-semibold">{formatEta(selected.estimatedDelivery.etaMinutes)}</dd>
+                    <dt className="text-xs text-secondary">Estimated arrival</dt>
+                    <dd className="tnum font-semibold">{formatEta(selected.estimatedDelivery.etaMinutes)}</dd>
                   </div>
                 </dl>
 
@@ -477,29 +471,29 @@ export function OrdersPanel({
                   {selected.items.map((item) => (
                     <li key={item.dishId} className="flex items-baseline justify-between gap-3">
                       <span className="min-w-0">
-                        {item.name} <span className="text-muted">× {item.quantity}</span>
+                        {item.name} <span className="text-secondary">× {item.quantity}</span>
                       </span>
-                      <span className="shrink-0">{formatInr(item.lineTotalInr)}</span>
+                      <span className="tnum shrink-0">{formatInr(item.lineTotalInr)}</span>
                     </li>
                   ))}
                 </ul>
 
                 <div className="mt-4">
                   <h4 className="text-sm font-bold">Status timeline</h4>
-                  <p className="mb-3 mt-0.5 text-xs text-muted">
+                  <p className="mb-3 mt-0.5 text-xs text-secondary">
                     Simulated delivery. Times marked as estimates are projected.
                   </p>
                   <OrderTimeline data={timelineFromOrder(selected)} />
                 </div>
 
                 {selected.highValue ? (
-                  <p className="mt-3 text-xs text-muted">
+                  <p className="mt-3 text-xs text-secondary">
                     High-value order
                     {selected.secondApprovalUsed ? " with second approval confirmed." : "."}
                   </p>
                 ) : null}
 
-                <div className="mt-4 rounded-xl bg-ivory px-3 py-2 text-xs leading-relaxed text-muted">
+                <div className="mt-4 rounded-xl bg-canvas-deep px-3 py-2 text-xs leading-relaxed text-secondary">
                   Status refreshes every 10 seconds while this tab is visible.
                   {selected.timeline.nextTransitionAt
                     ? ` Next change is expected around ${formatTime(selected.timeline.nextTransitionAt)} (estimate).`
@@ -507,17 +501,17 @@ export function OrdersPanel({
                 </div>
 
                 {actionError ? (
-                  <p role="alert" className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+                  <StatusNotice tone="error" className="mt-3">
                     {actionError}
-                  </p>
+                  </StatusNotice>
                 ) : null}
 
                 {isCancellableStatus(selected.status) ? (
                   <div className="mt-4">
                     {cancelConfirm ? (
-                      <div className="rounded-xl border border-red-200 bg-red-50 p-4">
-                        <p className="text-sm font-bold text-red-900">Cancel this order?</p>
-                        <p className="mt-1 text-sm leading-relaxed text-red-900">
+                      <div className="rounded-xl border border-danger-border bg-danger-soft p-4">
+                        <p className="text-sm font-bold text-danger">Cancel this order?</p>
+                        <p className="mt-1 text-sm leading-relaxed text-danger">
                           This cancels the order from {selected.restaurant.name}. You cannot undo it.
                         </p>
                         <div className="mt-3 flex flex-wrap gap-2">
@@ -525,7 +519,7 @@ export function OrdersPanel({
                             type="button"
                             disabled={cancelling}
                             onClick={() => void handleCancel()}
-                            className="min-h-11 rounded-xl bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                            className="pressable min-h-11 rounded-xl bg-danger px-4 py-2.5 text-sm font-semibold text-canvas hover:opacity-90 disabled:opacity-50"
                           >
                             {cancelling ? "Cancelling…" : "Yes, cancel order"}
                           </button>
@@ -533,7 +527,7 @@ export function OrdersPanel({
                             type="button"
                             disabled={cancelling}
                             onClick={() => setCancelConfirm(false)}
-                            className="min-h-11 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-ivory disabled:opacity-50"
+                            className="pressable min-h-11 rounded-xl border border-line bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:bg-raised disabled:opacity-50"
                           >
                             Keep order
                           </button>
@@ -546,12 +540,12 @@ export function OrdersPanel({
                           setActionError(null);
                           setCancelConfirm(true);
                         }}
-                        className="min-h-11 rounded-xl border border-red-300 bg-white px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-50"
+                        className="pressable min-h-11 rounded-xl border border-danger-border bg-surface px-4 py-2.5 text-sm font-semibold text-danger hover:bg-danger-soft"
                       >
                         Cancel order
                       </button>
                     )}
-                    <p className="mt-2 text-xs text-muted">
+                    <p className="mt-2 text-xs text-secondary">
                       Orders can be cancelled only before preparation begins.
                     </p>
                   </div>

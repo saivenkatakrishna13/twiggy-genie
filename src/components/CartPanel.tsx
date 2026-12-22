@@ -18,11 +18,14 @@ import {
 } from "@/lib/web/format";
 import {
   CartIcon,
+  CheckIcon,
   LeafBadge,
   MinusIcon,
   PlusIcon,
   TrashIcon,
 } from "@/components/Icons";
+import { DishArt } from "@/components/DishArt";
+import { Button, Skeleton, StatusNotice } from "@/components/ui";
 
 type CartPanelProps = {
   cart: CartView | null;
@@ -174,74 +177,78 @@ export function CartPanel({
   return (
     <section aria-labelledby="cart-heading" className="flex flex-col gap-4">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 id="cart-heading" className="text-lg font-bold tracking-tight">
+        <h2 id="cart-heading" className="font-display text-xl font-semibold tracking-tight">
           Your cart
         </h2>
         {cart?.restaurant ? (
-          <p className="min-w-0 truncate text-xs text-muted">from {cart.restaurant.name}</p>
+          <p className="min-w-0 truncate text-xs text-secondary">from {cart.restaurant.name}</p>
         ) : null}
       </div>
 
       {message ? (
-        <p role="status" className="rounded-xl border border-leaf/30 bg-leaf/10 px-3 py-2 text-sm text-leaf-dark">
-          {message}
-        </p>
+        <StatusNotice tone="success">{message}</StatusNotice>
       ) : null}
 
       {placed ? (
-        <div role="status" className="rounded-2xl border border-leaf/40 bg-leaf/10 p-4">
-          <p className="text-sm font-bold text-leaf-dark">Order placed (simulated)</p>
-          <p className="mt-1 text-sm text-ink">
-            {placed.restaurant.name} · {formatInr(placed.totalInr)} · {placed.totalUnits}{" "}
-            {placed.totalUnits === 1 ? "item" : "items"}
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            Delivery is simulated. Track the status in Orders.
-          </p>
+        <div role="status" className="animate-rise rounded-2xl border border-success/40 bg-success-soft p-4">
+          <div className="flex items-start gap-3">
+            <span className="animate-check inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-success text-on-leaf">
+              <CheckIcon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-success">Order placed (simulated)</p>
+              <p className="tnum mt-0.5 break-all text-sm text-ink">
+                {placed.restaurant.name} · {formatInr(placed.totalInr)} · {placed.totalUnits}{" "}
+                {placed.totalUnits === 1 ? "item" : "items"}
+              </p>
+              <p className="mt-0.5 text-xs text-secondary">
+                Order #{placed.id.slice(0, 8).toUpperCase()}
+              </p>
+              <p className="mt-1 text-xs text-secondary">
+                Delivery is simulated. Track the status in Orders.
+              </p>
+            </div>
+          </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onViewOrders}
-              className="min-h-10 rounded-xl bg-ink px-4 py-2 text-sm font-semibold text-ivory hover:bg-leaf-dark"
-            >
+            <Button size="sm" variant="secondary" onClick={onViewOrders}>
               Track this order
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlaced(null)}
-              className="min-h-10 rounded-xl border border-line bg-white px-4 py-2 text-sm font-semibold text-ink hover:bg-ivory"
-            >
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setPlaced(null)}>
               Dismiss
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
 
       {loading && !cart ? (
-        <p role="status" className="rounded-xl border border-line bg-paper px-4 py-3 text-sm text-muted">
-          Loading your cart…
-        </p>
-      ) : null}
-
-      {error ? (
-        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          <p className="font-semibold">{error}</p>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="mt-2 min-h-9 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm font-semibold text-red-900 hover:bg-red-100"
-          >
-            Reload cart
-          </button>
+        <div role="status" className="space-y-2 rounded-2xl border border-line bg-surface p-4">
+          <span className="sr-only">Loading your cart…</span>
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-14 w-full rounded-xl" />
+          <Skeleton className="h-14 w-full rounded-xl" />
         </div>
       ) : null}
 
+      {error ? (
+        <StatusNotice tone="error">
+          <p className="font-semibold">{error}</p>
+          <Button variant="secondary" size="sm" onClick={onRetry} className="mt-2">
+            Reload cart
+          </Button>
+        </StatusNotice>
+      ) : null}
+
       {cart && items.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-line bg-paper p-5 text-sm text-muted">
-          <p className="font-semibold text-ink">Your cart is empty.</p>
-          <p className="mt-1 leading-relaxed">
-            Add a dish from Browse, or ask Twiggy Genie to suggest something from your city.
-          </p>
+        <div className="rounded-2xl border border-dashed border-line-strong bg-surface p-4 text-sm">
+          <div className="flex items-start gap-3">
+            <DishArt name="" className="h-14 w-14" />
+            <div className="min-w-0">
+              <p className="font-semibold text-ink">Your cart is empty.</p>
+              <p className="mt-1 leading-relaxed text-secondary">
+                Add a dish from Browse, or ask Twiggy Genie to suggest something from your city.
+              </p>
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -269,7 +276,7 @@ export function CartPanel({
           {cart.warnings.map((warning) => (
             <li
               key={warning.code}
-              className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs leading-relaxed text-orange-950"
+              className="rounded-xl border border-warning-border bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning"
             >
               {warning.message}
             </li>
@@ -278,38 +285,39 @@ export function CartPanel({
       ) : null}
 
       {cart && items.length > 0 && !cart.allItemsSafe ? (
-        <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+        <p className="rounded-xl border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger">
           Remove unsafe items before reviewing your order.
         </p>
       ) : null}
 
       {actionError ? (
-        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
-          {actionError}
-        </p>
+        <StatusNotice tone="error">{actionError}</StatusNotice>
       ) : null}
 
       {cart && items.length > 0 && !preview ? (
-        <div className="rounded-2xl border border-line bg-paper p-4">
+        <div className="rounded-2xl border border-line bg-canvas p-4">
           <div className="flex items-baseline justify-between gap-2">
-            <p className="text-sm text-muted">
+            <p className="text-sm text-secondary">
               {cart.totalUnits} {cart.totalUnits === 1 ? "item" : "items"}
             </p>
-            <p className="text-lg font-bold">{formatInr(cart.totalInr)}</p>
+            <p className="tnum font-display text-2xl font-semibold">{formatInr(cart.totalInr)}</p>
           </div>
           {cart.budget.storedDefaultBudgetInr != null ? (
-            <p className="mt-1 text-xs text-muted">
+            <p className="tnum mt-1 text-xs text-secondary">
               Default budget: {formatInr(cart.budget.storedDefaultBudgetInr)}
             </p>
           ) : null}
-          <button
-            type="button"
+          <Button
+            fullWidth
             onClick={() => void handlePreview()}
             disabled={!canReview}
-            className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-carrot px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-carrot-dark disabled:opacity-50"
+            className="mt-3 min-h-12"
           >
             {checkoutStep === "previewing" ? "Checking your order…" : "Review order"}
-          </button>
+          </Button>
+          <p className="mt-2 text-xs leading-relaxed text-secondary">
+            Review first. Nothing is placed until you approve the total.
+          </p>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
             {confirmClear ? (
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -321,14 +329,14 @@ export function CartPanel({
                     setConfirmClear(false);
                     void runMutation({ action: "clear" });
                   }}
-                  className="min-h-9 rounded-lg bg-red-700 px-3 py-1.5 font-semibold text-white disabled:opacity-50"
+                  className="pressable min-h-9 rounded-lg bg-danger px-3 py-1.5 font-semibold text-canvas disabled:opacity-50"
                 >
                   Yes, clear cart
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClear(false)}
-                  className="min-h-9 rounded-lg border border-line bg-white px-3 py-1.5 font-semibold text-ink"
+                  className="pressable min-h-9 rounded-lg border border-line bg-surface px-3 py-1.5 font-semibold text-ink"
                 >
                   Keep items
                 </button>
@@ -338,7 +346,7 @@ export function CartPanel({
                 type="button"
                 disabled={busy || checkoutStep !== "idle"}
                 onClick={() => setConfirmClear(true)}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-muted hover:bg-ivory hover:text-ink disabled:opacity-50"
+                className="pressable inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-secondary hover:bg-surface hover:text-ink disabled:opacity-50"
               >
                 <TrashIcon />
                 Clear cart
@@ -349,34 +357,34 @@ export function CartPanel({
       ) : null}
 
       {preview ? (
-        <div className="rounded-2xl border border-line bg-paper p-4">
-          <p className="text-xs font-bold uppercase tracking-[0.12em] text-leaf">Order preview</p>
-          <h3 className="mt-1 text-base font-bold tracking-tight">{preview.restaurant.name}</h3>
+        <div className="animate-rise rounded-2xl border border-line bg-canvas p-4">
+          <p className="text-xs font-bold uppercase tracking-[0.12em] text-success">Order preview</p>
+          <h3 className="mt-1 font-display text-lg font-semibold tracking-tight">{preview.restaurant.name}</h3>
           <ul className="mt-3 space-y-1.5 border-b border-line pb-3 text-sm">
             {preview.items.map((item) => (
               <li key={item.dishId} className="flex items-baseline justify-between gap-3">
                 <span className="min-w-0">
-                  {item.name} <span className="text-muted">× {item.quantity}</span>
+                  {item.name} <span className="text-secondary">× {item.quantity}</span>
                 </span>
-                <span className="shrink-0 font-medium">{formatInr(item.lineTotalInr)}</span>
+                <span className="tnum shrink-0 font-medium">{formatInr(item.lineTotalInr)}</span>
               </li>
             ))}
           </ul>
           <dl className="mt-3 space-y-1 text-sm">
             <div className="flex justify-between gap-3">
-              <dt className="text-muted">Subtotal</dt>
-              <dd>{formatInr(preview.subtotalInr)}</dd>
+              <dt className="text-secondary">Subtotal</dt>
+              <dd className="tnum">{formatInr(preview.subtotalInr)}</dd>
             </div>
             <div className="flex justify-between gap-3 text-base font-bold">
               <dt>Total</dt>
-              <dd>{formatInr(preview.totalInr)}</dd>
+              <dd className="tnum">{formatInr(preview.totalInr)}</dd>
             </div>
             <div className="flex justify-between gap-3">
-              <dt className="text-muted">Approx. arrival</dt>
-              <dd>{formatEta(preview.estimatedDelivery.etaMinutes)}</dd>
+              <dt className="text-secondary">Approx. arrival</dt>
+              <dd className="tnum">{formatEta(preview.estimatedDelivery.etaMinutes)}</dd>
             </div>
           </dl>
-          <p className="mt-2 text-xs leading-relaxed text-muted">
+          <p className="mt-2 text-xs leading-relaxed text-secondary">
             Arrival is an estimate from your city centre. Delivery is simulated.
           </p>
 
@@ -385,7 +393,7 @@ export function CartPanel({
               {preview.warnings.map((warning) => (
                 <li
                   key={warning.code}
-                  className="rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs text-orange-950"
+                  className="rounded-xl border border-warning-border bg-warning-soft px-3 py-2 text-xs text-warning"
                 >
                   {warning.message}
                 </li>
@@ -394,71 +402,68 @@ export function CartPanel({
           ) : null}
 
           {preview.approval.required ? (
-            <p className="mt-3 rounded-xl border border-orange-200 bg-orange-50 px-3 py-2 text-xs leading-relaxed text-orange-950">
-              This order is above {formatInr(preview.approval.thresholdInr)}. For your safety you
-              will confirm it twice.
+            <p className="mt-3 rounded-xl border border-warning-border bg-warning-soft px-3 py-2 text-xs leading-relaxed text-warning">
+              This order is above <span className="tnum">{formatInr(preview.approval.thresholdInr)}</span>. For your safety you will confirm it twice.
             </p>
           ) : null}
 
           {approval ? (
-            <div className="mt-4 rounded-xl border-2 border-carrot/50 bg-orange-50 p-4">
-              <p className="text-sm font-bold text-orange-950">Second confirmation needed</p>
-              <p className="mt-1 text-sm leading-relaxed text-orange-950">{approval.message}</p>
-              <p className="mt-1 text-xs text-orange-900">
+            <div className="mt-4 rounded-xl border-2 border-action bg-warning-soft p-4">
+              <p className="text-sm font-bold text-warning">Second confirmation needed</p>
+              <p className="mt-1 text-sm leading-relaxed text-ink">{approval.message}</p>
+              <p className="tnum mt-1 text-xs text-secondary">
                 Total {formatInr(approval.totalInr)}. This approval expires at{" "}
-                {approval.expiresAt ? new Date(approval.expiresAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : "soon"}.
+                {approval.expiresAt
+                  ? new Date(approval.expiresAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })
+                  : "soon"}.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
+                <Button
                   disabled={checkoutStep !== "idle"}
                   onClick={() => void handlePlace(approval.confirmationId)}
-                  className="min-h-11 rounded-xl bg-carrot px-4 py-2.5 text-sm font-semibold text-white hover:bg-carrot-dark disabled:opacity-50"
+                  className="min-h-11"
                 >
                   {checkoutStep === "placing" ? "Placing order…" : "Approve and place order"}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="secondary"
                   disabled={checkoutStep !== "idle"}
                   onClick={cancelApproval}
-                  className="min-h-11 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-ivory disabled:opacity-50"
                 >
                   Do not place
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
             <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
+              <Button
                 disabled={checkoutStep !== "idle"}
                 onClick={() => void handlePlace(preview.confirmationId)}
-                className="min-h-11 flex-1 rounded-xl bg-carrot px-4 py-2.5 text-sm font-semibold text-white hover:bg-carrot-dark disabled:opacity-50"
+                className="min-h-11 flex-1"
               >
                 {checkoutStep === "placing" ? "Placing order…" : "Place order"}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
                 disabled={checkoutStep !== "idle"}
                 onClick={() => {
                   setPreview(null);
                   setApproval(null);
                   setActionError(null);
                 }}
-                className="min-h-11 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-ivory disabled:opacity-50"
               >
                 Edit cart
-              </button>
+              </Button>
             </div>
           )}
 
-          <p className="mt-2 text-xs leading-relaxed text-muted">
-            The server checks totals, availability and your profile again when you place the order.
+          <p className="mt-2 text-xs leading-relaxed text-secondary">
+            This is a review, not a placed order. The server checks totals, availability and your profile again when you place the order.
           </p>
         </div>
       ) : null}
 
-      <p className="flex items-start gap-2 text-xs leading-relaxed text-muted">
+      <p className="flex items-start gap-2 text-xs leading-relaxed text-secondary">
         <CartIcon className="mt-0.5 h-4 w-4 shrink-0" />
         Cart changes from Browse, this panel and Genie chat stay in sync.
       </p>
@@ -483,25 +488,32 @@ function CartItemRow({
     item.allergens.length > 0 ? item.allergens.map(allergenLabel).join(", ") : "None declared";
 
   return (
-    <li className="rounded-xl border border-line bg-paper p-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-start gap-2">
-            <LeafBadge vegType={item.vegType} className="mt-0.5" />
+    <li
+      className={`rounded-2xl border p-3 ${
+        item.safe ? "border-line bg-surface" : "border-danger-border bg-danger-soft/40"
+      }`}
+    >
+      <div className="flex items-start gap-3">
+        <DishArt name={item.name} className="h-12 w-12" rounded="rounded-xl" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-sm font-semibold leading-snug">{item.name}</p>
-              <p className="mt-0.5 text-xs text-muted">
+              <div className="flex items-start gap-2">
+                <LeafBadge vegType={item.vegType} className="mt-0.5" />
+                <p className="text-sm font-semibold leading-snug">{item.name}</p>
+              </div>
+              <p className="mt-0.5 pl-6 text-xs text-secondary">
                 {vegLabel(item.vegType)} · {jainLabel(item.jainFriendly)} · {spiceLabel(item.spiceLevel)}
               </p>
             </div>
+            <p className="tnum shrink-0 text-sm font-bold">{formatInr(item.lineTotalInr)}</p>
           </div>
-          <p className="mt-1 text-xs text-muted">Allergens: {allergens}</p>
+          <p className="mt-1 pl-6 text-xs text-secondary">Allergens: {allergens}</p>
         </div>
-        <p className="shrink-0 text-sm font-bold">{formatInr(item.lineTotalInr)}</p>
       </div>
 
       {!item.safe ? (
-        <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-900">
+        <p className="mt-2 rounded-lg border border-danger-border bg-danger-soft px-2.5 py-1.5 text-xs text-danger">
           {safetyReasonText(item.safetyReason)}
         </p>
       ) : null}
@@ -513,11 +525,11 @@ function CartItemRow({
             aria-label={`Decrease quantity of ${item.name}`}
             disabled={busy || item.quantity <= 1}
             onClick={onDecrease}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-white text-ink hover:bg-ivory disabled:opacity-40"
+            className="pressable inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-raised disabled:opacity-40"
           >
             <MinusIcon />
           </button>
-          <span className="min-w-7 text-center text-sm font-bold" aria-label={`Quantity ${item.quantity}`}>
+          <span className="tnum min-w-7 text-center text-sm font-bold" aria-label={`Quantity ${item.quantity}`}>
             {item.quantity}
           </span>
           <button
@@ -525,7 +537,7 @@ function CartItemRow({
             aria-label={`Increase quantity of ${item.name}`}
             disabled={busy || item.quantity >= 99}
             onClick={onIncrease}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-white text-ink hover:bg-ivory disabled:opacity-40"
+            className="pressable inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface text-ink hover:bg-raised disabled:opacity-40"
           >
             <PlusIcon />
           </button>
@@ -535,7 +547,7 @@ function CartItemRow({
           aria-label={`Remove ${item.name} from cart`}
           disabled={busy}
           onClick={onRemove}
-          className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-50 disabled:opacity-40"
+          className="pressable inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-danger hover:bg-danger-soft disabled:opacity-40"
         >
           <TrashIcon />
           Remove
