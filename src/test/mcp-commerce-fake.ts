@@ -185,13 +185,9 @@ export function createMcpCommerceFake() {
     const payload = body.p_payload ?? {};
     const expectedVersion = payload.expected_version;
     const current = cartSnapshot(state, userId);
-    if (typeof expectedVersion !== "number" || expectedVersion !== current.version) {
-      return Response.json({
-        ok: false,
-        code: "version_conflict",
-        current_version: current.version,
-      });
-    }
+    // Mirror apply_cart_mutation: the idempotency lookup runs before the
+    // optimistic version check, so a retried request with the same key and
+    // fingerprint replays the stored result even after the version moved.
     const key = body.p_idempotency_key ?? null;
     if (key) {
       const record = mutations.get(`${userId}:${key}`);
@@ -201,6 +197,13 @@ export function createMcpCommerceFake() {
         }
         return Response.json({ ok: true, replayed: true, state: record.state });
       }
+    }
+    if (typeof expectedVersion !== "number" || expectedVersion !== current.version) {
+      return Response.json({
+        ok: false,
+        code: "version_conflict",
+        current_version: current.version,
+      });
     }
 
     const existingCart = state.carts.get(userId);
