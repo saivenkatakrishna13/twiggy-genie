@@ -1,22 +1,84 @@
 type IconProps = { className?: string };
 
-// Original local SVG symbols. No remote assets or copied delivery branding.
+// Original local SVG symbols. No remote assets, emoji or copied branding.
+// One consistent 1.8px stroke for UI icons.
 
-export function SproutMark({ className = "h-9 w-9" }: IconProps) {
+export function BowlMark({
+  className = "h-9 w-9",
+  withTile = false,
+}: IconProps & { withTile?: boolean }) {
   return (
-    <svg viewBox="0 0 48 48" className={className} aria-hidden="true" focusable="false">
-      <rect x="2" y="2" width="44" height="44" rx="14" fill="#20392b" />
-      <path
-        d="M24 37V22"
-        stroke="#fff9ed"
-        strokeWidth="3"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <path d="M24 24C24 16 18 12 10 12C10 19 16 24 24 24Z" fill="#a7d8ad" />
-      <path d="M24 21C24 14 29 10 38 10C38 17 32 21 24 21Z" fill="#f0a35e" />
+    <svg
+      viewBox="0 0 40 40"
+      className={className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {withTile ? (
+        <rect x="0.5" y="0.5" width="39" height="39" rx="12" fill="var(--brand-bowl)" />
+      ) : null}
+      <g transform={withTile ? "translate(5 5) scale(0.75)" : undefined}>
+        {/* steam curls */}
+        <path
+          d="M16.5 11.5c-1.6-1.9.9-3 .2-5.1"
+          stroke={withTile ? "var(--on-action)" : "var(--brand-steam)"}
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          fill="none"
+        />
+        <path
+          d="M23.5 11.2c-1.7-2 .9-3.2.1-5.6"
+          stroke={withTile ? "var(--on-action)" : "var(--brand-steam)"}
+          strokeWidth="1.9"
+          strokeLinecap="round"
+          fill="none"
+          opacity="0.85"
+        />
+        {/* four-point sparkle */}
+        <path
+          d="M31.5 6.2l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"
+          fill={withTile ? "var(--on-action)" : "var(--brand-spark)"}
+        />
+        {/* bowl body */}
+        <path
+          d="M5.5 18.5h29c0 7.2-5.4 12.2-11.8 12.2h-5.4C10.9 30.7 5.5 25.7 5.5 18.5z"
+          fill={withTile ? "var(--on-action)" : "var(--brand-bowl)"}
+        />
+        {/* rim */}
+        <rect
+          x="3.8"
+          y="15.6"
+          width="32.4"
+          height="4.2"
+          rx="2.1"
+          fill={withTile ? "var(--brand-bowl)" : "var(--brand-rim)"}
+          stroke={withTile ? "var(--on-action)" : "var(--brand-bowl)"}
+          strokeWidth={withTile ? 0 : 1.4}
+        />
+        {/* cream stripe */}
+        <path
+          d="M10.6 25.6c2.2 1.4 5.4 2.2 9.4 2.2s7.2-.8 9.4-2.2"
+          fill="none"
+          stroke={withTile ? "var(--brand-bowl)" : "var(--brand-rim)"}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          opacity="0.9"
+        />
+        {/* foot ring */}
+        <path
+          d="M15.8 32.8h8.4"
+          stroke={withTile ? "var(--on-action)" : "var(--brand-bowl)"}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </g>
     </svg>
   );
+}
+
+// Legacy name kept for existing imports.
+export function SproutMark(props: IconProps) {
+  return <BowlMark {...props} />;
 }
 
 function baseProps(className: string) {
@@ -93,6 +155,30 @@ export function ChevronLeftIcon({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
+export function ChevronRightIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M9.5 5.5L16 12l-6.5 6.5" />
+    </svg>
+  );
+}
+
+export function ChevronDownIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M5.5 9.5L12 16l6.5-6.5" />
+    </svg>
+  );
+}
+
+export function ArrowRightIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M4 12h15M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
 export function TrashIcon({ className = "h-4 w-4" }: IconProps) {
   return (
     <svg {...baseProps(className)}>
@@ -118,9 +204,146 @@ export function MinusIcon({ className = "h-4 w-4" }: IconProps) {
   );
 }
 
+export function SunIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6" />
+    </svg>
+  );
+}
+
+export function MoonIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.4 8.4 0 1 0 10.2 10.2z" />
+    </svg>
+  );
+}
+
+export function MonitorIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <rect x="3" y="4" width="18" height="12" rx="2" />
+      <path d="M8 20h8M12 16v4" />
+    </svg>
+  );
+}
+
+export function MicIcon({ className = "h-5 w-5" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" />
+    </svg>
+  );
+}
+
+export function VolumeIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
+      <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.6 7.6 0 0 1 0 11" />
+    </svg>
+  );
+}
+
+export function VolumeOffIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M4 9.5h3.2L12 5.5v13l-4.8-4H4z" />
+      <path d="M16 9.5l5 5M21 9.5l-5 5" />
+    </svg>
+  );
+}
+
+export function MapPinIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M12 21s6.5-5.4 6.5-10.3a6.5 6.5 0 1 0-13 0C5.5 15.6 12 21 12 21z" />
+      <circle cx="12" cy="10.5" r="2.3" />
+    </svg>
+  );
+}
+
+export function ClockIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </svg>
+  );
+}
+
+export function StarIcon({ className = "h-4 w-4", filled = true }: IconProps & { filled?: boolean }) {
+  return (
+    <svg
+      {...baseProps(className)}
+      fill={filled ? "currentColor" : "none"}
+      strokeWidth={1.4}
+    >
+      <path d="M12 3.6l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z" />
+    </svg>
+  );
+}
+
+export function SparkleIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
+      <path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+    </svg>
+  );
+}
+
+export function SlidersIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+    </svg>
+  );
+}
+
+export function AlertIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M12 4l8.5 15h-17z" />
+      <path d="M12 10v4M12 16.6v.2" />
+    </svg>
+  );
+}
+
+export function RefreshIcon({ className = "h-4 w-4" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M20 11a8 8 0 0 0-14.7-3.6L4 9M4 4.5V9h4.5M4 13a8 8 0 0 0 14.7 3.6L20 15M20 19.5V15h-4.5" />
+    </svg>
+  );
+}
+
+export function MenuIcon({ className = "h-5 w-5" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <path d="M4 7h16M4 12h16M4 17h16" />
+    </svg>
+  );
+}
+
+export function ScooterIcon({ className = "h-5 w-5" }: IconProps) {
+  return (
+    <svg {...baseProps(className)}>
+      <circle cx="5.5" cy="17" r="2.4" />
+      <circle cx="18.5" cy="17" r="2.4" />
+      <path d="M7.9 17h8.2M13 5h3l2.5 12M13 9h4.2M9 11h4l1 6M7.5 13H4l1-3h3" />
+    </svg>
+  );
+}
+
 export function LeafBadge({ vegType, className = "" }: { vegType: string; className?: string }) {
   const color =
-    vegType === "nonveg" ? "#9a3412" : vegType === "egg" ? "#a16207" : "#2f6b4a";
+    vegType === "nonveg" ? "#9a3412" : vegType === "egg" ? "#a16207" : "#226044";
   return (
     <span
       className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] border-[1.5px] ${className}`}
@@ -129,5 +352,39 @@ export function LeafBadge({ vegType, className = "" }: { vegType: string; classN
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
     </span>
+  );
+}
+
+// A tiny original delivery scooter drawn in a 64x40 viewBox for order tracking.
+export function DeliveryScooterSvg({ className = "h-8 w-12" }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 40" className={className} aria-hidden="true" focusable="false">
+      <circle cx="15" cy="30" r="7" fill="var(--surface)" stroke="currentColor" strokeWidth="2.4" />
+      <circle cx="50" cy="30" r="7" fill="var(--surface)" stroke="currentColor" strokeWidth="2.4" />
+      <circle cx="15" cy="30" r="2.2" fill="currentColor" />
+      <circle cx="50" cy="30" r="2.2" fill="currentColor" />
+      <path
+        d="M21 29h20c2 0 3.5-1.2 4.4-3.2l2-5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+      />
+      <path
+        d="M41 12h5l3.2 14"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M38 20v9H23.5c-1.6 0-2.8-1.1-3-2.6L19.5 20a3 3 0 0 1 3-3.4H35a3 3 0 0 1 3 3.4z"
+        fill="var(--action)"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <path d="M26 15.5h10v4H26z" fill="var(--surface)" opacity="0.85" />
+    </svg>
   );
 }
