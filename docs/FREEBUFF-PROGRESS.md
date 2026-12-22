@@ -12,13 +12,24 @@ Tasks 01–05 passed local review. Only the profiles migration has been verified
 | 04 Cart | LOCAL PASS | npm run check; 46 cart tests; PGlite | None |
 | 05 Orders | LOCAL PASS | npm run check; 29 order tests; PGlite | None |
 | 06 MCP | LOCAL PASS | npm run check; 8 MCP protocol/schema tests; loopback SDK client | None |
-| 07 Genie | Pending | — | Read docs/FREEBUFF-07.md |
+| 07 Genie | LOCAL PASS | npm run check; 38 focused chat tests (16 route, 20 events, 2 PGlite) | None |
 | 08 Web app | Pending | — | Read docs/FREEBUFF-08.md |
 | 09 Evals and release | Pending | — | Read docs/FREEBUFF-09.md |
 
 ## Per-task handoff
 
 Append a short section for each task. Include files changed, migration filenames in application order, tests run with counts, integration boundaries simulated, unresolved risks and the first exact next action. Use IN PROGRESS, LOCAL PASS, PARTIAL or BLOCKED. Keep previous sections.
+
+## Task 07 | Genie
+
+Status: LOCAL PASS.
+
+- Migration: `supabase/migrations/20261225000000_create_chat.sql` (after orders). Adds `conversations`, `chat_messages`, `chat_pending_actions`; conversations/messages owner-readable only with no direct write grants; pending actions have no client grants. Narrow security-definer RPCs: begin turn with per-owner `message_id` dedup, history read, assistant save, pending save/supersede/claim/finish/cancel.
+- Files: `src/lib/chat/{events,schema,approval,store,auth,service}.ts`, `src/lib/ai/mcp-client.ts`, `src/app/api/chat/route.ts`, `src/test/{chat-store-fake,scripted-groq}.ts`, tests `src/app/api/chat/route.test.ts` (15), `src/lib/chat/events.test.ts` (20), `src/lib/chat/chat.db.test.ts` (2). Patched `src/test/fake-supabase.ts` (chat history hook) and `src/test/mcp-commerce-fake.ts` (price_changed on placement). README/ARCHITECTURE updated.
+- Behaviour: NDJSON events (`conversation`, `text_delta`, `tool_start`, `tool_finish`, `cart_summary`, `preview`, `approval_required`, `order_status`, `error`, `end`) from shared Zod schemas. Real MCP `StreamableHTTPClientTransport` per request to fixed `TWIGGY_MCP_URL`; model gets seven non-placement tools discovered from `/mcp`; `place_order` is server-only. Deterministic short allowlisted approval phrases claim a pending action atomically, then the server calls MCP `place_order`. Above ₹2,000 requires a separate second approval. Limits: 6 model steps, 25 s per model call, 60 s per turn, 15 s tool call, 20 s placement, 24 history messages, bounded result/text sizes.
+- Cancellation: route stream `cancel()` and request abort propagate to the model stream and in-flight MCP tool calls. Fixed guard so an aborted turn returns before saving any fallback or partial reply. Placement already started is allowed to finish for durability; its completed reply is saved and the retry with the same `message_id` is deduplicated.
+- Tests: focused 38 passed; `npm run check` passed (see task log), `git diff --check` clean. Simulated boundaries: fake Supabase Auth/PostgREST, loopback real `/mcp` handler, scripted Groq SSE. Not run: live Groq/hosted checks.
+- Next action: Task 08 web app.
 
 ## Task 04 | Cart
 
@@ -29,6 +40,16 @@ Status: LOCAL PASS.
 - Behaviour: empty cart is version 0; explicit `explicitBudgetInr` is a hard cap, profile `defaultBudgetInr` is a warning only; request restrictions narrow the profile until clear or checkout; unsafe existing items are flagged in `viewCart`; removal/clear allowed while unsafe quantity edits are blocked. Stale explicit `expectedVersion` is rejected. Optional `idempotencyKey` replays the stored state and rejects conflicting reuse.
 - Tests: `cart.db.test.ts` (PGlite, 12), `schema.test.ts` (5), `service.test.ts` (16), `store.test.ts` (4), `src/app/api/cart/route.test.ts` (9). `npm run check` passed; `git diff --check` clean. PGlite serializes transactions, so parallel stale writes are simulated with explicit old versions.
 - Next action: Task 05 orders migration, services and tests.
+
+## Task 06 | MCP
+
+Status: LOCAL PASS.
+
+- Files: `src/app/mcp/route.ts` (stateless Streamable HTTP endpoint, Node runtime), `src/lib/mcp/schema.ts` (strict snake_case tool inputs, output schemas and mappers), `src/lib/mcp/tools.ts` (all eight tools wired to existing commerce services), `scripts/mcp-client.ts` and `mcp:smoke` npm script, `src/test/mcp-commerce-fake.ts` (test-only in-memory RPC emulation), `src/app/mcp/route.test.ts`, `src/lib/mcp/schema.test.ts`, README/ARCHITECTURE notes.
+- SDK: `@modelcontextprotocol/sdk` 1.32.3, `WebStandardStreamableHTTPServerTransport` and `StreamableHTTPClientTransport`. Fresh `McpServer` and transport per POST; streaming response body is wrapped so cleanup runs on completion, error or abort. `GET`/`DELETE` return `405 Allow: POST` after bearer auth; untrusted `Origin` returns `403`; no Origin is accepted for non-browser clients; optional `MCP_TRUSTED_ORIGINS` adds trusted origins.
+- Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Inputs are strict objects and reject owner ids, prices, approvals and unknown keys. Errors are structured `isError` results with stable codes and safe details. `place_order` output schema is one strict object with optional fields because the SDK validates object output schemas only. No migrations were added.
+- Tests: schema tests (3) and loopback wire integration test (5) using the official SDK client over a real 127.0.0.1 HTTP server that calls the actual route handler with fake Auth/PostgREST network and synthetic data. Covered initialize, tools/list, all eight tools, bad/missing/expired bearer, hostile Origin, trusted same-origin, GET/DELETE 405, forged inputs, two users' separate carts, state across requests, cart edit modes, preview, placement, replayed/unknown confirmation ids, above-₹2,000 second approval, tracking, cancellation, cross-user denials and request aborts. `npm run check` and `git diff --check` passed. MCP Inspector and hosted/third-party clients were not run.
+- Next action: Task 07 Genie agent.
 
 ## Task 05 | Orders
 
@@ -42,13 +63,3 @@ Status: LOCAL PASS.
 - Tests: `orders.db.test.ts` (PGlite, 13 with the official dataset), `service.test.ts` (9), `store.test.ts` (3), `src/app/api/orders/routes.test.ts` (4). Covers successful placement, ownership/role separation, missing/guessed/foreign/expired/replayed/superseded confirmations, cart edits and return, price/closure/profile/restriction/cap changes, zero items, ₹2,000 vs ₹2,001, duplicate first approval, rejected challenge, rollback via a simulated insert failure, repeated competing attempts, all status boundaries and cancellation conflicts.
 - Concurrency note: PGlite runs on one connection and serializes transactions, so parallel attempts were exercised as repeated invocations plus database unique constraints and `FOR UPDATE` row locks; true parallel load was not run locally. `npm run check` and `git diff --check` passed.
 - Next action: Task 06 MCP endpoint and interoperability tests.
-
-## Task 06 | MCP
-
-Status: LOCAL PASS.
-
-- Files: `src/app/mcp/route.ts` (stateless Streamable HTTP endpoint, Node runtime), `src/lib/mcp/schema.ts` (strict snake_case tool inputs, output schemas and mappers), `src/lib/mcp/tools.ts` (all eight tools wired to existing commerce services), `scripts/mcp-client.ts` and `mcp:smoke` npm script, `src/test/mcp-commerce-fake.ts` (test-only in-memory RPC emulation), `src/app/mcp/route.test.ts`, `src/lib/mcp/schema.test.ts`, README/ARCHITECTURE notes.
-- SDK: `@modelcontextprotocol/sdk` 1.32.3, `WebStandardStreamableHTTPServerTransport` and `StreamableHTTPClientTransport`. Fresh `McpServer` and transport per POST; streaming response body is wrapped so cleanup runs on completion, error or abort. `GET`/`DELETE` return `405 Allow: POST` after bearer auth; untrusted `Origin` returns `403`; no Origin is accepted for non-browser clients; optional `MCP_TRUSTED_ORIGINS` adds trusted origins.
-- Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Inputs are strict objects and reject owner ids, prices, approvals and unknown keys. Errors are structured `isError` results with stable codes and safe details. `place_order` output schema is one strict object with optional fields because the SDK validates object output schemas only. No migrations were added.
-- Tests: schema tests (3) and loopback wire integration test (5) using the official SDK client over a real 127.0.0.1 HTTP server that calls the actual route handler with fake Auth/PostgREST network and synthetic data. Covered initialize, tools/list, all eight tools, bad/missing/expired bearer, hostile Origin, trusted same-origin, GET/DELETE 405, forged inputs, two users' separate carts, state across requests, cart edit modes, preview, placement, replayed/unknown confirmation ids, above-₹2,000 second approval, tracking, cancellation, cross-user denials and request aborts. `npm run check` and `git diff --check` passed. MCP Inspector and hosted/third-party clients were not run.
-- Next action: Task 07 Genie agent.

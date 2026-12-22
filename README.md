@@ -146,7 +146,7 @@ Each successful call creates a new isolated user with a random email at the rese
 
 The returned bearer token is a normal Supabase access token. Future `/mcp` handlers will send it as `Authorization: Bearer <token>`. Expiration uses the Supabase project's access-token lifetime (one hour by default). No refresh token is returned and no server-side token map is used; when a token expires or is rejected with `401`, the client requests a new token from `POST /api/eval/token`. Tokens remain valid until expiry or account deletion.
 
-The shared server-only helper `requireBearer` in `src/lib/auth/bearer.ts` is ready for the future `/mcp` stage. It reads only `Authorization: Bearer`, checks the token with Supabase Auth `getUser(token)`, and returns the verified user plus a request-scoped Supabase client that uses that exact bearer token with the publishable key. It never accepts query tokens, never falls back to cookies, never uses an admin key, returns `401` with `WWW-Authenticate: Bearer` for invalid or expired tokens, `429` for throttling with a safe `Retry-After`, and `503` for outages. No MCP transport is implemented in Task 02.
+The shared server-only helper `requireBearer` in `src/lib/auth/bearer.ts` verifies requests to `/mcp`. It reads only `Authorization: Bearer`, checks the token with Supabase Auth `getUser(token)`, and returns the verified user plus a request-scoped Supabase client that uses that exact bearer token with the publishable key. It never accepts query tokens, never falls back to cookies, never uses an admin key, returns `401` with `WWW-Authenticate: Bearer` for invalid or expired tokens, `429` for throttling with a safe `Retry-After`, and `503` for outages. No MCP transport is implemented in Task 02.
 
 Errors use stable codes such as `400 validation_error`, `415 unsupported_media_type`, `413 payload_too_large`, `429 rate_limited`, `503 eval_not_configured` and `503 eval_unavailable`. Responses use `Cache-Control: no-store`. Partial provisioning failures attempt cleanup of only the user created by that request; cleanup failure is logged with a safe code only and never turns a failure into success.
 
@@ -331,7 +331,7 @@ It verifies `initialize`, `tools/list`, all eight `tools/call` names and schemas
 With the app running locally and a bearer token from `POST /api/eval/token`:
 
 ```sh
-MCP_URL=http://localhost:3000/mcp MCP_TOKEN=<eval-access-token> npm run mcp:smoke
+MCP_URL=http://localhost:3000/mcp MCP_TOKEN='<eval-access-token>' npm run mcp:smoke
 ```
 
 ### MCP Inspector walkthrough (manual)
@@ -356,6 +356,72 @@ This walkthrough was not run in the implementation session; the automated protoc
 
 Real hosted MCP checks, the Inspector and third-party clients such as Claude still need a live verification. Only the loopback protocol test was run locally.
 
+## Streaming Genie chat (Task 07)
+
+`POST /api/chat` (Node runtime, `src/app/api/chat/route.ts`) streams a server-side Genie turn as newline-delimited JSON events (`application/x-ndjson`, `Cache-Control: no-store`). Authentication accepts either a verified Supabase cookie session (with the existing cross-site write check) or `Authorization: Bearer <eval token>`; a failed bearer never falls back to cookies. Browser sessions get their Supabase access token server-side for the per-request MCP client; the token never reaches the model, UI, logs or stream.
+
+Request body (strict Zod schema, unknown fields rejected):
+
+```json
+{ "message": "spicy vegetarian under 300, no peanuts", "conversation_id": "<owned conversation uuid, optional>", "message_id": "<idempotency key, optional>" }
+```
+
+Messages are limited to 1–1000 characters. Roles, history, tool results, owner ids and approval flags cannot be supplied; the server keeps the conversation, history and pending approval state in Supabase (`supabase/migrations/20261225000000_create_chat.sql`, after orders). `conversations` and `chat_messages` are owner-readable only and have no direct write grants. `chat_pending_actions` has no client grants at all; narrow security-definer RPCs begin a turn (deduplicating a reused `message_id` per owner), load history, save assistant text, save/supersede/claim/finish/cancel pending approvals. Confirmation ids stay only in the protected pending-action table.
+
+### Agent and tools
+
+The route opens a real MCP `Client` with `StreamableHTTPClientTransport` against the fixed server-configured endpoint (`TWIGGY_MCP_URL`, default `http://127.0.0.1:3000/mcp`; only `/mcp` over HTTPS or loopback HTTP, no credentials, query or hash in the URL; redirects are refused). It lists the tools from `/mcp` and exposes only the seven non-placement tools to the model: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `track_order`, `cancel_order`. `place_order` is never offered to the model. Each model call uses Vercel AI SDK `streamText` with `groqChatSettings` (Groq, default service tier, existing 429/498 retry and warning behavior).
+
+The chosen model is Groq's configured chat model from `src/lib/ai/groq.ts`. Limits: 1–1000 char message, at most 6 model steps per turn, 25 s per model call, 60 s per turn, 15 s per MCP tool call, 20 s for placement, 12000 chars per tool result (truncated), 24 history messages at 2000 chars each, 4000 chars per text delta event, 8000 chars saved per assistant message. Injected `idempotency_key` values come from `message_id` + tool call id, so a duplicated message cannot repeat a cart edit. Cancellation propagates from the request/stream reader to the model stream and to in-flight MCP tool calls. Placement already started is allowed to finish (so a disconnect cannot leave a half-done order or cause a replay); a cancelled model turn never saves a reply.
+
+### Server-side approval state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> PreviewPending: model calls preview_order
+  PreviewPending --> Idle: any non-approval message (edit/new preview supersedes)
+  PreviewPending --> Placing: short unambiguous approval (yes / place the order / confirm ...)
+  Placing --> Placed: MCP place_order returns placed
+  Placing --> SecondPending: total > ₹2000 returns confirmation_required
+  SecondPending --> AwaitingSecond: server saves fresh confirmation, asks explicit question
+  AwaitingSecond --> Placing: separate user turn approves fresh challenge
+  AwaitingSecond --> Idle: any other message
+  Placing --> Idle: failed/expired/reused confirmation
+  Placed --> [*]
+```
+
+- `preview_order` emits a `preview` event and an `approval_required` event with the itemized total and an explicit question, saves the confirmation id in `chat_pending_actions`, and ends the turn without placing.
+- Approval phrases are deterministic (`src/lib/chat/approval.ts`): only short (≤60 chars) allowlisted phrases such as `yes`, `confirm`, `place the order` count. Questions, quotes, negations, mixed edits and extra conditions never count and fall through to the model (which has no placement tool).
+- Approval claims the pending action atomically (one winner across concurrent requests), the server itself calls MCP `place_order`, and the action is consumed or cancelled. A duplicated `message_id` replays the stored reply without repeating placement. A second approval above ₹2,000 creates a fresh pending challenge that a different user turn must approve. Previews are superseded by edits or a new preview.
+- The same MCP tool backs the confirmation button in the UI: the UI sends an approval message or calls the chat route; there is no separate backdoor endpoint.
+
+### Event contract
+
+Every event is one JSON line validated by `src/lib/chat/events.ts` (shared client-safe Zod schemas plus `parseChatEventLine` and `readChatEventStream`):
+
+| Event | Payload | UI use |
+| --- | --- | --- |
+| `conversation` | `conversation_id` | Remember the conversation for follow-ups |
+| `text_delta` | `text` | Append assistant text |
+| `tool_start` / `tool_finish` | `tool`, `ok` | Short tool trace label |
+| `cart_summary` | cart items/totals/warnings | Refresh the live cart |
+| `preview` | itemized preview, total, ETA | Show the order preview |
+| `approval_required` | `kind` (`order`/`high_value`), `total_inr`, `question` | Show approval question/button |
+| `order_status` | order id, status, timeline, items | Show tracking card |
+| `error` | safe `code`, `message` | Recoverable error notice |
+| `end` | `conversation_id`, optional `duplicate`, `usage` counters, `duration_ms` | Close the turn |
+
+Events never include confirmation handles, tokens, raw tool payloads, private addresses, provider diagnostics or chain of thought. The UI consumes the stream with `readChatEventStream` and aborts the fetch to cancel a turn.
+
+### Local tests
+
+```sh
+npx vitest run src/app/api/chat/route.test.ts src/lib/chat/events.test.ts src/lib/chat/chat.db.test.ts
+```
+
+Route tests use the real loopback `/mcp` route, a fake Supabase chat/commerce boundary and a scripted Groq SSE transport. They cover safe search, clarification, multi-turn edits, allergens, injection in retrieved text, unsolicited and ambiguous approval, yes after preview, no, price change, stale cart, above-₹2,000 second approval, concurrent duplicate messages, disconnect after placement, 429 recovery, cancellation, foreign conversation ids and malformed requests. PGlite tests the chat migration and RPC state transitions. Live Groq quality and real hosted checks remain pending.
+
 ## Progress
 
 - [x] Local Next.js foundation, public configuration validation and health route
@@ -367,8 +433,9 @@ Real hosted MCP checks, the Inspector and third-party clients such as Claude sti
 - [x] Local cart and isolation checks
 - [x] Local checkout, tracking and cancellation
 - [ ] Hosted catalogue import, commerce and isolation tests
-- [ ] Remote MCP and confirmation checks
-- [ ] Genie chat, live cart and tracking
+- [ ] Remote MCP and confirmation checks (all eight tools verified locally over loopback Streamable HTTP; hosted MCP and third-party clients remain)
+- [x] Local streaming Genie agent, server-side approvals and chat persistence (live model quality pending)
+- [ ] Web UI, live cart and tracking
 - [ ] 25+ evaluations, deployment and submission checks
 
 See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
@@ -384,4 +451,5 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Freebuff implemented Task 04: persistent single-restaurant cart migration with restricted writes and SQL safety enforcement, atomic versioned mutations with idempotency, typed cart services and routes, PGlite database tests, service/store/route tests and documentation.
 - Freebuff implemented Task 05: order confirmation and immutable snapshot migration, transactional placement with high-value second approval, trusted-time tracking timeline, safe cancellation, typed order services/routes, PGlite/service/store/route tests and documentation.
 - Codex reviewed Tasks 03–05, fixed budget ranking, menu availability, cart retries and confirmation handling, and added full-catalogue database checks.
-- Freebuff built the MCP server and SDK interoperability tests. Codex reviewed the transport and limited smoke-client output.
+- Freebuff implemented Tasks 06–07: stateless remote MCP server, streaming Genie agent with MCP client, deterministic server-side approval state machine, chat migration and RPCs, event contract, scripted Groq and loopback MCP tests.
+- Codex restricted MCP client transport to HTTPS or local loopback and removed cart data from smoke-test logs.
