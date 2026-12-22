@@ -13,6 +13,7 @@
     "catalogue:validate": "tsx scripts/catalogue-validate.ts",
     "catalogue:import": "tsx scripts/catalogue-import.ts",
     "catalogue:verify": "tsx scripts/catalogue-verify.ts",
+    "mcp:smoke": "tsx scripts/mcp-client.ts",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {

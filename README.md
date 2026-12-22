@@ -295,6 +295,67 @@ Routes: `POST /api/orders/preview`, `POST /api/orders` with `{confirmationId}` (
 
 With the official files available, `npm test -- src/lib/orders/orders.db.test.ts` also compares 12,000 TypeScript and SQL safety decisions and checks simulated checkout across all 120 restaurants in PGlite. The test uses one dish per restaurant and alternates quantities for ordinary and high-value orders. This is a database test, separate from the AI evaluation.
 
+## Remote MCP server (Task 06)
+
+`/mcp` (Node runtime, `src/app/mcp/route.ts`) is a stateless Streamable HTTP MCP server built with the official `@modelcontextprotocol/sdk` (installed 1.32.3). It uses `WebStandardStreamableHTTPServerTransport` with a fresh server and transport per request, so there are no global sessions, sticky routing or in-process state. It supports the negotiated JSON and event-stream responses from the SDK transport. `GET` and `DELETE` return `405` with `Allow: POST` because this stateless server opens no standalone SSE stream and keeps no session to delete.
+
+Authentication uses `requireBearer` before any MCP work: only `Authorization: Bearer <token>` is read, cookies and query tokens are ignored, and missing, malformed, expired or invalid tokens return `401` with the Bearer challenge. Throttling returns `429` and outages `503`, with `Cache-Control: no-store`. Non-browser clients that send no `Origin` are accepted. A supplied browser `Origin` must match this deployment's origin or an entry in the optional comma-separated `MCP_TRUSTED_ORIGINS` environment variable; untrusted origins return `403`.
+
+Exactly eight tools are registered. Their inputs are strict objects with snake_case fields and never accept owner ids, prices, approvals or trusted state:
+
+| Tool | Input | Purpose |
+| --- | --- | --- |
+| `search_restaurants` | `{}` plus optional filters | Search restaurants using the stored profile city, diet, allergies and budget |
+| `get_menu` | `restaurant_id` plus optional filters | Safe dishes, availability and pagination for one restaurant |
+| `add_to_cart` | `dish_id`, optional `quantity` (default 1), `mode` (`add`, `swap`, `set_quantity`, `remove`) | Add or edit the cart through Task 04 validation |
+| `view_cart` | `{}` | Current cart, totals and warnings |
+| `preview_order` | `{}` | Itemized preview, expiry, high-value warning and `confirmation_id` |
+| `place_order` | `confirmation_id` | Place an order or return a second-approval challenge above ₹2,000 |
+| `track_order` | `order_id` | Verified status, ETA and timeline of an owned order |
+| `cancel_order` | `order_id` | Cancel an owned order or return a safe reason |
+
+All tools call the same commerce services as the HTTP routes. Successes return compact snake_case `structuredContent` plus matching JSON text. Business failures return `isError: true` with a JSON `error` object containing a stable `code`, a safe `message` and optional safe `details`. Raw descriptions, bearer tokens, other users' data and stack traces are never returned. Confirmation handles reach authorized callers only and are never logged.
+
+### Local protocol test
+
+No credentials or network are needed. The test starts a loopback HTTP server around the real route handler, uses the official SDK `Client` and `StreamableHTTPClientTransport`, and uses synthetic data with the fake Supabase Auth/PostgREST boundary:
+
+```sh
+npx vitest run src/lib/mcp/schema.test.ts src/app/mcp/route.test.ts
+```
+
+It verifies `initialize`, `tools/list`, all eight `tools/call` names and schemas, missing/malformed/expired bearer challenges, hostile `Origin`, `GET`/`DELETE` handling, forged fields, search and menu results, two users with separate carts, cart edit modes, preview, placement, replayed and unknown confirmation ids, the above-₹2,000 second approval, tracking, cancellation, cross-user denials and request aborts.
+
+### Local client script
+
+With the app running locally and a bearer token from `POST /api/eval/token`:
+
+```sh
+MCP_URL=http://localhost:3000/mcp MCP_TOKEN=<eval-access-token> npm run mcp:smoke
+```
+
+### MCP Inspector walkthrough (manual)
+
+This walkthrough was not run in the implementation session; the automated protocol test above is the observed check. With the app running and `@modelcontextprotocol/inspector` installed through `npx @modelcontextprotocol/inspector`:
+
+1. Get a token with fake fields:
+   ```sh
+   curl -s -X POST http://localhost:3000/api/eval/token \
+     -H 'Content-Type: application/json' \
+     -d '{"diet":"veg","allergens":[],"city":"Pune","budget":500}'
+   ```
+   Copy the `token` value from the response.
+2. In the Inspector choose transport **Streamable HTTP**, URL `http://localhost:3000/mcp` and header `Authorization: Bearer <token>`.
+3. Connect, then **List Tools** and confirm the eight names above.
+4. Run `search_restaurants` with `{}`. Pick a returned restaurant id such as `R001`.
+5. Run `get_menu` with `{"restaurant_id":"R001"}` and note a safe dish id such as `D0001`.
+6. Run `add_to_cart` with `{"dish_id":"D0001"}`, then `view_cart` with `{}`.
+7. Run `preview_order` with `{}` and copy its `confirmation_id`.
+8. Run `place_order` with `{"confirmation_id":"<confirmation_id>"}`. Above ₹2,000 it returns `status: "confirmation_required"` with a fresh `confirmation_id`; call `place_order` again with that new id.
+9. Run `track_order` with `{"order_id":"<order_id>"}`, then `cancel_order` with the same id while the order is still before preparation.
+
+Real hosted MCP checks, the Inspector and third-party clients such as Claude still need a live verification. Only the loopback protocol test was run locally.
+
 ## Progress
 
 - [x] Local Next.js foundation, public configuration validation and health route
@@ -323,3 +384,4 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Freebuff implemented Task 04: persistent single-restaurant cart migration with restricted writes and SQL safety enforcement, atomic versioned mutations with idempotency, typed cart services and routes, PGlite database tests, service/store/route tests and documentation.
 - Freebuff implemented Task 05: order confirmation and immutable snapshot migration, transactional placement with high-value second approval, trusted-time tracking timeline, safe cancellation, typed order services/routes, PGlite/service/store/route tests and documentation.
 - Codex reviewed Tasks 03–05, fixed budget ranking, menu availability, cart retries and confirmation handling, and added full-catalogue database checks.
+- Freebuff built the MCP server and SDK interoperability tests. Codex reviewed the transport and limited smoke-client output.
