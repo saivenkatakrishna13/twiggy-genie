@@ -14,6 +14,11 @@
     "catalogue:import": "tsx scripts/catalogue-import.ts",
     "catalogue:verify": "tsx scripts/catalogue-verify.ts",
     "mcp:smoke": "tsx scripts/mcp-client.ts",
+    "eval": "tsx scripts/eval.ts",
+    "eval:validate": "tsx scripts/eval.ts --validate-only",
+    "eval:smoke": "tsx scripts/eval.ts --simulated",
+    "eval:live": "tsx scripts/eval.ts --live",
+    "security:scan": "tsx scripts/secret-scan.ts",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
