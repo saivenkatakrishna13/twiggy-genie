@@ -115,12 +115,18 @@ export function OrdersPanel({
     return () => window.clearTimeout(timer);
   }, [active, refreshKey, refreshList]);
 
-  const hasActiveOrders = (orders ?? []).some((order) => !isTerminalStatus(order.status));
+  const selectedIsActive =
+    selectedId !== null &&
+    selected !== null &&
+    selected.id === selectedId &&
+    !isTerminalStatus(selected.status);
 
-  // Poll the order list only while an order is active. Pause when the tab is
-  // hidden, resume on return, and clean up on unmount. Terminal states stop.
+  // Detail polling refreshes only the selected row. Keep other active rows fresh.
+  const needsListPoll = (orders ?? []).some(
+    (order) => !isTerminalStatus(order.status) && !(selectedIsActive && order.id === selectedId),
+  );
   useEffect(() => {
-    if (!hasActiveOrders || !active) return;
+    if (!needsListPoll || !active) return;
     let stopped = false;
     let timer: number | null = null;
     let inFlight = false;
@@ -164,7 +170,7 @@ export function OrdersPanel({
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, hasActiveOrders, refreshList]);
+  }, [active, needsListPoll, refreshList]);
 
   const openOrder = useCallback(
     async (orderId: string) => {
@@ -227,12 +233,6 @@ export function OrdersPanel({
     },
     [announceStatus, onSessionExpired],
   );
-
-  const selectedIsActive =
-    selectedId !== null &&
-    selected !== null &&
-    selected.id === selectedId &&
-    !isTerminalStatus(selected.status);
 
   // Poll the open order while it is active, with the same hidden-tab pause.
   useEffect(() => {

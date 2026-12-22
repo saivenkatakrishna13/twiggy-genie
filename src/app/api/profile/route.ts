@@ -34,7 +34,7 @@ function writeFailure(reason: StoreFailureReason): Response {
 export async function GET() {
   const supabase = await createClient();
   if (!supabase) {
-    return errorResponse(500, "server_error", "Service is not available.");
+    return errorResponse(503, "auth_unavailable", "Authentication service is not available. Try again.");
   }
 
   const auth = await requireUser(supabase);
@@ -60,7 +60,7 @@ export async function PUT(request: Request) {
 
   const supabase = await createClient();
   if (!supabase) {
-    return errorResponse(500, "server_error", "Service is not available.");
+    return errorResponse(503, "auth_unavailable", "Authentication service is not available. Try again.");
   }
 
   const auth = await requireUser(supabase);

@@ -96,6 +96,17 @@ describe("GET /api/profile", () => {
     expect(response.status).toBe(404);
   });
 
+  it("returns 503 auth_unavailable when Supabase config is missing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(createRouteClient).mockRejectedValueOnce(new Error("Missing Supabase environment"));
+    const response = await GET();
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(response.status).toBe(503);
+    expect(body.error.code).toBe("auth_unavailable");
+    expect(body.error.message).toBe("Authentication service is not available. Try again.");
+    expect(readProfile).not.toHaveBeenCalled();
+  });
+
   it("returns a safe error when the store fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     signIn();
@@ -119,6 +130,16 @@ describe("PUT /api/profile", () => {
 
     expect(response.status).toBe(403);
     expect(createRouteClient).not.toHaveBeenCalled();
+    expect(writeProfile).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 auth_unavailable when Supabase config is missing", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(createRouteClient).mockRejectedValueOnce(new Error("Missing Supabase environment"));
+    const response = await PUT(putRequest({ city: "Pune" }));
+    const body = (await response.json()) as { error: { code: string } };
+    expect(response.status).toBe(503);
+    expect(body.error.code).toBe("auth_unavailable");
     expect(writeProfile).not.toHaveBeenCalled();
   });
 
