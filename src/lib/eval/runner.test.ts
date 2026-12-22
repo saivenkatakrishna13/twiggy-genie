@@ -324,6 +324,24 @@ class CountingSimulatedTransport extends SimulatedTransport {
 }
 
 describe("partial runs and resume", () => {
+  it("preserves streamed quota errors and stops before the next intent", async () => {
+    const transport = new ScriptedTransport([[
+      start,
+      { type: "error", code: "model_rate_limited", message: "Try again later." },
+      endEvent(),
+    ]]);
+    const run = await runEvaluation({
+      transport,
+      intents: [scriptedIntent, { ...scriptedIntent, id: 951 }],
+      ...options,
+    });
+    expect(run.stopReason).toBe("rate_limited");
+    expect(run.cases.map(row => row.status)).toEqual(["error", "skipped"]);
+    expect(run.cases[0].error).toBe("model_rate_limited");
+    expect(run.cases[0].turns).toHaveLength(1);
+    expect(transport.calls).toHaveLength(1);
+  });
+
   const intents = SIMULATED_INTENTS.filter((intent) => [901, 904, 907].includes(intent.id));
 
   it("stops on rate limit, marks later cases skipped, and resume never replays existing cases", async () => {

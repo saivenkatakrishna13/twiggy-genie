@@ -533,7 +533,9 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
         latencyMs: 0,
         rates: options.rates,
       });
-      if (code === "rate_limited") stopReason = "rate_limited";
+    }
+    if (result.error === "rate_limited" || result.error === "model_rate_limited") {
+      stopReason = "rate_limited";
     }
     cases.push(result);
     options.onCase?.(result);
