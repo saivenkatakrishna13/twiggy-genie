@@ -1,9 +1,17 @@
 import { normalizeCity } from "./normalize";
 import type { Catalogue, DishSource, RestaurantSource } from "./schema";
+import { verifyDatabaseCatalogue } from "./verify";
 
 // Transactional, idempotent import for the validated official catalogue.
 // Every value is passed as a query parameter; SQL text is built only from
 // fixed column lists. Works with a pg Client and with PGlite.
+//
+// Safety rules:
+// - no row is ever deleted or fabricated;
+// - after the upserts, every row is read back inside the same transaction and
+//   compared with the dataset. Missing rows, unexpected existing rows
+//   (including stale catalogue ids), or changed values abort the transaction
+//   so the database is left exactly as it was.
 
 export type ImportQueryResult = {
   rows: unknown[];
@@ -21,6 +29,18 @@ export type ImportSummary = {
   restaurants: number;
   dishes: number;
 };
+
+export class CatalogueImportError extends Error {
+  readonly code: string;
+  readonly issues: string[];
+
+  constructor(code: string, message: string, issues: string[] = []) {
+    super(message);
+    this.name = "CatalogueImportError";
+    this.code = code;
+    this.issues = issues;
+  }
+}
 
 const RESTAURANT_COLUMNS = [
   "id",
@@ -124,14 +144,50 @@ async function insertBatched(
   return count;
 }
 
-// The whole import runs in one transaction. Any failure rolls back so no
-// partial catalogue is left behind.
+async function preflightCatalogue(
+  client: ImportQueryClient,
+  catalogue: Catalogue,
+): Promise<void> {
+  const restaurantResult = await client.query<{ id: string }>(
+    "select id from public.restaurants order by id",
+  );
+  const dishResult = await client.query<{ id: string }>(
+    "select id from public.dishes order by id",
+  );
+  const knownRestaurants = new Set(catalogue.restaurants.map((row) => row.id));
+  const knownDishes = new Set(catalogue.dishes.map((row) => row.id));
+  const staleRestaurants = restaurantResult.rows
+    .map((row) => row.id)
+    .filter((id) => !knownRestaurants.has(id));
+  const staleDishes = dishResult.rows
+    .map((row) => row.id)
+    .filter((id) => !knownDishes.has(id));
+  if (staleRestaurants.length > 0 || staleDishes.length > 0) {
+    const details = [
+      ...(staleRestaurants.length > 0
+        ? [`restaurants: ${staleRestaurants.slice(0, 10).join(", ")}`]
+        : []),
+      ...(staleDishes.length > 0 ? [`dishes: ${staleDishes.slice(0, 10).join(", ")}`] : []),
+    ];
+    throw new CatalogueImportError(
+      "CATALOGUE_UNEXPECTED_ROWS",
+      `The database contains catalogue ids that are not in the dataset (${details.join("; ")}). Nothing was changed. Remove or reconcile those rows manually before importing.`,
+      [...staleRestaurants.map((id) => `restaurant ${id}: unexpected row`),
+        ...staleDishes.map((id) => `dish ${id}: unexpected row`)],
+    );
+  }
+}
+
+// The whole import runs in one transaction. Any failure, including a failed
+// read-back verification, rolls back so no partial or inconsistent catalogue
+// is left behind.
 export async function importCatalogue(
   client: ImportQueryClient,
   catalogue: Catalogue,
 ): Promise<ImportSummary> {
   await client.query("begin");
   try {
+    await preflightCatalogue(client, catalogue);
     const restaurants = await insertBatched(
       client,
       "restaurants",
@@ -144,6 +200,14 @@ export async function importCatalogue(
       DISH_COLUMNS,
       catalogue.dishes.map(dishRow),
     );
+    const verification = await verifyDatabaseCatalogue(client, catalogue);
+    if (!verification.ok) {
+      throw new CatalogueImportError(
+        "CATALOGUE_IMPORT_VERIFICATION_FAILED",
+        `Catalogue import verification failed with ${verification.issueCount} issue(s); rolled back.`,
+        verification.issues,
+      );
+    }
     await client.query("commit");
     return { restaurants, dishes };
   } catch (error) {

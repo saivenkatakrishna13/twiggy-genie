@@ -54,16 +54,20 @@ async function main(): Promise<void> {
   const db = new PGlite();
   try {
     await db.exec(authFixture);
-    const profilesMigration = await readFile(
+    for (const migration of [
       "supabase/migrations/20261221000000_create_profiles.sql",
-      "utf8",
-    );
-    const catalogueMigration = await readFile(
       "supabase/migrations/20261222000000_create_catalogue.sql",
-      "utf8",
+      "supabase/migrations/20261223000000_create_cart.sql",
+      "supabase/migrations/20261224000000_create_orders.sql",
+      "supabase/migrations/20261225000000_create_chat.sql",
+    ]) {
+      await db.exec(await readFile(migration, "utf8"));
+    }
+    const schemaChecks = await db.query<{ status: string }>(
+      await readFile("supabase/verification/verify_schema.sql", "utf8"),
     );
-    await db.exec(profilesMigration);
-    await db.exec(catalogueMigration);
+    const schemaProblems = schemaChecks.rows.filter((row) => row.status === "MISSING");
+    assert(schemaProblems.length === 0, "schema verification SQL reports no missing objects");
 
     const client: ImportQueryClient = {
       async query<T = Record<string, unknown>>(text: string, params?: readonly unknown[]) {
@@ -173,6 +177,7 @@ async function main(): Promise<void> {
           cities: Object.fromEntries(perCity.rows.map((row) => [row.city, row.count])),
           dishesPerRestaurant: perRestaurant.rows[0] ?? null,
           relation: relation.rows[0] ?? null,
+          schemaChecks: schemaChecks.rows.length,
         },
         null,
         2,

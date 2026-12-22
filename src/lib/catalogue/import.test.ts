@@ -7,6 +7,17 @@ import { parseCatalogue, type Catalogue, type DishSource, type RestaurantSource 
 const rolesFixture = `
   create role authenticated;
   create role anon;
+  create schema auth;
+  grant usage on schema auth to authenticated, anon;
+  create function auth.uid() returns uuid language sql stable as $$
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
+  $$;
+  create table auth.users (
+    instance_id uuid, id uuid primary key, aud text, role text, email text,
+    encrypted_password text, email_confirmed_at timestamptz,
+    raw_app_meta_data jsonb, raw_user_meta_data jsonb,
+    created_at timestamptz, updated_at timestamptz
+  );
 `;
 
 function fixtureRestaurants(): RestaurantSource[] {
@@ -85,8 +96,13 @@ function adapter(db: PGlite): ImportQueryClient {
 async function setupDb() {
   const db = new PGlite();
   await db.exec(rolesFixture);
-  const migration = await readFile("supabase/migrations/20261222000000_create_catalogue.sql", "utf8");
-  await db.exec(migration);
+  // Apply migrations in their real order: profiles (shared helpers) then catalogue.
+  for (const file of [
+    "supabase/migrations/20261221000000_create_profiles.sql",
+    "supabase/migrations/20261222000000_create_catalogue.sql",
+  ]) {
+    await db.exec(await readFile(file, "utf8"));
+  }
   return db;
 }
 
@@ -217,13 +233,78 @@ describe("catalogue import on PostgreSQL (PGlite)", () => {
     }
   });
 
+  it("rejects existing catalogue rows that are not in the dataset and leaves them unchanged", async () => {
+    const db = await setupDb();
+    try {
+      await db.exec(
+        "insert into public.restaurants (id, name, city, city_normalized, cuisine, description, lat, lng, rating, open_hours, is_open, price_band) values ('R999','Legacy Place','Pune','pune','Test','',18.5,73.8,4,'10:00-23:00',true,2)",
+      );
+      await expect(importCatalogue(adapter(db), fixtureCatalogue())).rejects.toMatchObject({
+        name: "CatalogueImportError",
+        code: "CATALOGUE_UNEXPECTED_ROWS",
+      });
+      const counts = await db.query<{ restaurants: number; dishes: number }>(
+        "select (select count(*)::int from public.restaurants) as restaurants, (select count(*)::int from public.dishes) as dishes",
+      );
+      expect(counts.rows[0]).toEqual({ restaurants: 1, dishes: 0 });
+      const legacy = await db.query<{ id: string; name: string }>(
+        "select id, name from public.restaurants",
+      );
+      expect(legacy.rows).toEqual([{ id: "R999", name: "Legacy Place" }]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("rolls back the whole import when read-back verification finds a mismatch", async () => {
+    const db = await setupDb();
+    try {
+      const base = adapter(db);
+      let tampered = false;
+      const tampering: ImportQueryClient = {
+        async query<T = Record<string, unknown>>(text: string, params?: readonly unknown[]) {
+          const result = await base.query<T>(text, params);
+          if (
+            !tampered &&
+            text.includes("from public.dishes") &&
+            text.includes("allergens, price_inr")
+          ) {
+            tampered = true;
+            const rows = result.rows.map((row, index) =>
+              index === 0 ? { ...(row as object), price_inr: 1 } : row,
+            ) as T[];
+            return { rows };
+          }
+          return result;
+        },
+      };
+      await expect(importCatalogue(tampering, fixtureCatalogue())).rejects.toMatchObject({
+        name: "CatalogueImportError",
+        code: "CATALOGUE_IMPORT_VERIFICATION_FAILED",
+      });
+      expect(tampered).toBe(true);
+      const counts = await db.query<{ restaurants: number; dishes: number }>(
+        "select (select count(*)::int from public.restaurants) as restaurants, (select count(*)::int from public.dishes) as dishes",
+      );
+      expect(counts.rows[0]).toEqual({ restaurants: 0, dishes: 0 });
+    } finally {
+      await db.close();
+    }
+  });
+
   it("rolls back the whole import on failure and leaves no partial catalogue", async () => {
     const db = await setupDb();
     try {
       await importCatalogue(adapter(db), fixtureCatalogue());
       const broken: Catalogue = {
-        restaurants: [{ ...fixtureRestaurants()[0], id: "R003", name: "New Place" }],
-        dishes: fixtureDishes().map((dish) => ({ ...dish, restaurant_id: "R999" })),
+        restaurants: [
+          ...fixtureRestaurants(),
+          { ...fixtureRestaurants()[0], id: "R003", name: "New Place" },
+        ],
+        dishes: [
+          ...fixtureDishes(),
+          { ...fixtureDishes()[0], id: "D0003", restaurant_id: "R999" },
+        ],
       };
       await expect(importCatalogue(adapter(db), broken)).rejects.toMatchObject({ code: "23503" });
 
