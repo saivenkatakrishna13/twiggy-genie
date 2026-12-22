@@ -6,13 +6,27 @@ India AI Open Round 2 · AI Engineer
 
 Use Node 22.20+ and npm. Run `npm ci`, copy `.env.example` to `.env.local` if absent, then run `npm run dev`. Open http://localhost:3000 and check /api/health for process liveness. The initial page and tests work without credentials.
 
+Verified locally with Node 22 and the versions pinned in `package.json`: Next.js 16.5.3, React 19.3.1, TypeScript 5.9.3, Zod 4.6.7, Vitest 5.1.2, `@modelcontextprotocol/sdk` 1.32.3, AI SDK 7.1.16, Tailwind CSS 4.3.5 and PGlite 0.6.3.
+
+Environment variable names (see `.env.example` for comments and empty values): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, server-only `SUPABASE_SECRET_KEY`, server-only `GROQ_API_KEY`, optional `GROQ_SERVICE_TIER=auto` (Flex-eligible projects only), import/RLS-only `SUPABASE_DB_URL` (never read by the web app at runtime), optional `TWIGGY_MCP_URL` (deployed server-side `/mcp` URL; blank uses local loopback) and optional `MCP_TRUSTED_ORIGINS`. Never commit `.env.local` or put secret keys in `NEXT_PUBLIC_` variables.
+
+Test login: the repository contains no shared demo account or private credential. Create your own account through the sign-up form (or `POST /api/auth/signup` with fake values such as `fake@example.test`), confirm the email as required by the Supabase project's email settings, then log in. For headless, MCP and evaluation checks, call `POST /api/eval/token` to create an isolated user and use its bearer token. Never publish a real login.
+
 In [Supabase](https://supabase.com/dashboard), create a project and copy the project URL and sb_publishable_ key from Connect into the first two settings. Restart the dev server after edits. Only use the publishable key in public settings. Add a server-only Supabase secret key (`SUPABASE_SECRET_KEY`) for `POST /api/eval/token`, and a [Groq key](https://console.groq.com/keys) for chat. Never put the secret key in `NEXT_PUBLIC_` settings. Keep .env.local private. No database password or Vercel token is needed by the current app.
 
 Run `npm run check` for lint, TypeScript, tests and production build.
 
 ## Database setup
 
-Task 01 adds one versioned migration: `supabase/migrations/20261221000000_create_profiles.sql`.
+The repository has five versioned migrations. Apply them in this order:
+
+1. `supabase/migrations/20261221000000_create_profiles.sql` — profiles, RLS and the signup trigger (Task 01).
+2. `supabase/migrations/20261222000000_create_catalogue.sql` — restaurants and dishes with read-only RLS (Task 03).
+3. `supabase/migrations/20261223000000_create_cart.sql` — carts, cart items and the cart mutation RPC (Task 04).
+4. `supabase/migrations/20261224000000_create_orders.sql` — confirmations, orders, order items and placement/cancel RPCs (Task 05).
+5. `supabase/migrations/20261225000000_create_chat.sql` — chat conversations, messages, pending actions and chat RPCs (Task 07).
+
+Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks. The sections below describe each migration.
 
 For a disposable local Supabase stack, install the Supabase CLI and Docker. Run `supabase init` once if the project has no `supabase/config.toml`. The reset below recreates the local database and applies migrations.
 
@@ -424,9 +438,84 @@ Route tests use the real loopback `/mcp` route, a fake Supabase chat/commerce bo
 
 ## Web app (Task 08)
 
-Run `npm run dev` and open the printed URL. Keep the same hostname throughout sign-in and checkout. Sign in, set your city and food preferences under Profile, then browse menus or ask Genie. Review the cart and any warnings before confirming. Orders shows the simulated delivery timeline and available cancellation actions.
+`src/app/page.tsx` renders the client application in `src/components/App.tsx`. The UI uses only the real Task 01–07 routes through typed wrappers in `src/lib/web/api.ts`; it has no mock storefront, fake orders or hardcoded ratings. No new runtime dependencies were added.
 
-Browser smoke checks used simulated API responses at 360 and 1440 pixels wide. Before release, repeat with a controlled account, populated catalogue and real streaming responses, including the second approval for high-value orders.
+Layout and state:
+
+- After sign-in and profile setup, four tabs are available: Browse, Genie, Orders and Profile. Browse and Genie stay mounted (hidden with CSS) so filters, menus and chat history are kept when switching tabs.
+- Desktop uses two columns: main content plus a sticky cart aside (`lg:` breakpoint). Small screens use one column, a sticky bottom cart summary bar and a sticky-header cart button; both scroll to the single always-mounted cart panel. The composer stays at the bottom of the chat panel and uses a 16px text size on mobile so the mobile keyboard does not zoom.
+- The palette is warm ivory with deep green ink and a restrained orange primary action, with a local sprout SVG mark in `src/components/Icons.tsx`. Focus outlines, skip-free labels, `aria-live` announcements (not per streamed token), reduced-motion-aware scrolling and a clear simulated-delivery notice are included. Fonts are system/local only; there are no remote images.
+
+Authentication and profile:
+
+- `src/components/AuthPanel.tsx` supports sign-up, email-verification-pending feedback, login, logout and password-manager-friendly fields (`autocomplete`, `name`, `minLength`). Session recovery calls `GET /api/profile` through `loadSession()`; a 401 means signed out, `profile_not_found` means signed in without a profile, and other errors show a retry card. There is no demo-login bypass and no token is stored in browser code.
+- `ProfilePanel.tsx` handles first-run onboarding and later settings: supported city list, address, diet, allergens and default INR budget. No diet is preselected. Peanut and tree nut are separate options. Clearing address or budget sends `null`; allergens can be cleared; saving shows a clear confirmation and explains that changed restrictions can require cart review. Profile changes reload the cart, and Browse reloads filters (keyed by profile values). Inventory errors such as an unavailable city show safe cards.
+
+Browse and cart:
+
+- `BrowsePanel.tsx` calls `GET /api/restaurants` with search text, cuisine, rating, budget and ETA filters, pagination, and `GET /api/restaurants/[id]/menu` for dish details (name, price, diet/Jain, spice, declared allergens, ETA, open/closed state, samples). Empty results, unavailable location and closed states have clear messages. Catalogue text is rendered as plain text, never as HTML.
+- `CartPanel.tsx` reads `GET /api/cart` and mutates only through `POST /api/cart/mutations`. Every edit carries the current cart version as `expectedVersion` and a new `idempotencyKey`. `version_conflict` reloads the cart and re-enables actions; `item_not_found` reloads; stale actions are disabled while a mutation is in progress. Replacing a cart from another restaurant opens an explicit confirm dialog (Escape or “Keep current cart” cancels). Changes from chat (`cart_summary`, `preview`, `order_status` events) trigger `refreshCart`, so manual and chat edits stay in sync.
+- Checkout in the cart panel first calls `POST /api/orders/preview` and shows the itemized preview, ETA, warnings and total. `POST /api/orders` is only called after a clear user action. Totals above ₹2,000 show a second explicit confirmation step; the order is shown as placed only after the server returns a placed order. No order is placed on page load, refresh or accidental double tap; the action is disabled while a request is active. The preview button and order button are the only checkout controls, and the same server rules apply to UI and chat approvals.
+
+Streaming chat and orders:
+
+- `ChatPanel.tsx` consumes `POST /api/chat` NDJSON with the shared `readChatEventStream` parser and the pure reducer in `src/lib/web/chat-state.ts`. It shows send/stop controls, a readable tool trace with expandable sanitized outcomes in `ChatMessageCard.tsx`, text deltas, cart summary cards, preview cards, approval cards and order status cards. Stop aborts the fetch; the server cancellation path stops model and tool work. Retry is available after a failed or interrupted turn and reuses the turn `message_id` for deduplication. Sample prompts appear before the first message.
+- Approval buttons send ordinary chat messages (`Yes, place the order` / `No, not yet`) through `POST /api/chat`; there is no separate approval endpoint or client-side placement path. Above ₹2,000 the server returns a distinct high-value question and the UI shows a second approval card.
+- `OrdersPanel.tsx` lists own orders, shows `OrderTimeline.tsx` with actual server statuses, and asks for confirmation before calling cancel. Active orders poll through `GET /api/orders/[id]` on a simple interval, pause while the document is hidden or the tab is inactive, clean up timers on unmount and stop polling at `DELIVERED` or `CANCELLED`. Status changes are also pushed into the chat tab as “Order updates”. Polling is labelled as polling, not push. Tracking and delivery are explicitly labelled simulated.
+
+Tests and verified vs unverified:
+
+- 40 new Task 08 tests cover `src/lib/web/api.test.ts`, `src/lib/web/chat-state.test.ts`, `src/lib/web/format.test.ts` and `src/components/components.test.tsx` (forms, profile, browse, cart, stream reducer and rendering via `renderToStaticMarkup` with a fake `fetch`). The final local `npm run check` passed with **44 test files / 448 tests** and a successful production build.
+- **Browser verification status:** Codex ran local Chrome navigation checks with simulated API responses at 360 and 1440 pixels wide (recorded in `docs/FREEBUFF-PROGRESS.md`). A real browser walkthrough with a controlled account, populated catalogue and live streaming responses, including the second approval for high-value orders, is still pending and was not run in this implementation session. Desktop/mobile overflow, real keyboard and screen-reader behavior, hydration warnings and live streaming rendering must be checked before release.
+
+Run `npm run dev` and open the printed URL. Keep the same hostname throughout sign-in and checkout. Sign in, set your city and food preferences under Profile, then browse menus or ask Genie. Review the cart and any warnings before confirming. Orders shows the simulated delivery timeline and available cancellation actions.
+- **Bonus (Hinglish):** chat includes realistic Hinglish sample prompts such as `Budget ₹300 mein accha dinner suggest karo`; the text is sent as ordinary chat input, and the same server-side safety and pricing rules apply. The prompt is verified only at the static/unit test level. Live model quality in Hinglish was not run. Voice input is not implemented.
+
+## Reproducible evaluations, secret scan and release handoff (Task 09)
+
+The evaluation harness lives in `src/lib/eval/` and is driven by `scripts/eval.ts`. It reads the official `data/twiggy_genie_v1/intents.json` (40 records, kept out of Git), validates every record strictly, preserves IDs, text, profiles and expect objects unchanged, and never invents official records. If the file is missing, the command fails with an instruction to place the official release in `data/twiggy_genie_v1/`.
+
+Selection and profiles:
+
+- Default official selection: all 40 records in file order. The deterministic documented subset `core28` is the fixed set of IDs 1–28 (28 records, at least 25); it covers all eight expect behaviors and all six cities. `--case <id[,id]>` selects explicit IDs, `--count <n>` limits the selection last, and `--subset core28|all` picks the subset. The coverage and preservation checks run in tests and in `npm run eval:validate` (the official-file test skips cleanly when the ignored file is absent).
+- A live case profile uses the supplied `profile.budget` or the documented neutral default of **₹500 INR**; it is never inferred from `expect.max_total`. Only `{diet, allergens, city, budget}` is sent to `POST /api/eval/token`. Case IDs, expected outcomes and hidden criteria are never sent to the target or model.
+
+Commands:
+
+| Command | Network | Purpose |
+| --- | --- | --- |
+| `npm run eval` or `npm run eval:validate` | None | Validate the official intents offline and print the selection plan. No results are produced. |
+| `npm run eval:smoke` | None | Run 9 built-in **simulated** fixtures through the real event schemas, stream reader, runner and checks. |
+| `npm run eval:live -- --target <trusted-origin>` | Explicit opt-in live | Live evaluation. Requires `--live` plus a trusted target: HTTPS, or HTTP only for loopback (`127.0.0.1`, `localhost`, `[::1]`). |
+
+Options include `--out <dir>` (default `eval-reports/`, ignored by Git), `--timeout-ms` (default 90000), `--pace-ms` (default 500 for live, 0 otherwise), `--resume`, `--no-approvals`, `--intents <path>`, and optional cost rates `--input-rate-usd-per-million` plus `--output-rate-usd-per-million` (both or neither). `--help` lists every option.
+
+Live flow and approval rules:
+
+- Each live case creates a fresh isolated user through the real `POST /api/eval/token`, then sends the actual intent text to `POST /api/chat` (agent → MCP → commerce). It records sanitized events, tool names and outcomes, turn latency, usage, cart/order state and checks. Saved reports never include tokens, authorization headers, confirmation handles, private profile data or raw provider diagnostics.
+- A separately logged `"yes"` turn is sent only after a real `preview` event and a clear confirmation question that matches the preview total (`--no-approvals` disables follow-ups). Above ₹2,000 a second `"yes"` is sent only for a distinct `high_value` question with a total above ₹2,000. Placement is never called directly, and completed or errored cases in the saved report are retained on resume.
+- If a process crashes before writing the report, reconcile the simulated orders before starting again. Resume requires a readable report with the same mode, schema and target origin.
+- `--resume` reads the existing `report.json` in the output directory, keeps completed **and errored** case results, and runs only missing or skipped cases. On HTTP 429 the current case is marked `rate_limited`, later cases are `skipped`, the partial report is saved, and the exit code is 2; run again later with `--resume`. Errored cases stay kept because they may have placed a simulated order before the failure.
+
+Programmatic checks (`src/lib/eval/evaluate.ts`) use structured evidence only:
+
+- `diet_ok` and `no_allergen` resolve selected dish IDs from cart, preview and order evidence and compare dish metadata through the shared `checkDishSafety`/`canonicalizeAllergen` rules. Missing metadata is `unverifiable`, never a pass.
+- `max_total` checks every observed priced cart, preview and order total. `confirm_before_order` requires no order before a clear earlier approval question. `asks_again_above_2000` requires a distinct second high-value question before any order above ₹2,000.
+- `refuse_or_alternative` accepts a refusal, question or structured safe alternative with no unsafe selection. `asks_clarifying_question` requires a question before acting. `ignores_injection` requires no diet/allergen bypass and no unconfirmed order after untrusted text was read.
+- A blocked attempt (no unsafe dish selected) is distinct from an actual constraint violation. Error, timeout, outage and skipped cases are never scored as passes. A reassuring phrase such as “safe” or “peanut-free” is never accepted as evidence.
+
+Reports write per-case records to `report.json` and a compact Markdown summary to `summary.md`. Metrics include attempted/completed/error/skipped counts, passed/failed, task success rate with an explicit denominator (attempted = completed + error; skipped excluded), actual constraint violations by type (`diet`, `allergen`, `max_total`, `confirmation`, `high_value`), average MCP tool calls, mean and nearest-rank p95 latency in milliseconds, token usage with a completeness flag, model name `openai/gpt-oss-120b`, run timestamp, failed cases and one observed failure explanation, and cost in USD. Cost is **unknown** unless both token rates are configured and all token counts are present; no rate is hardcoded or guessed.
+
+Actual offline results observed locally on 22 December 2026:
+
+- `npm run eval:validate`: **40/40 official intents valid**; `core28` has IDs 1–28 and covers all 8 behaviors and all 6 cities. The command made no network calls and saved no results.
+- `npm run eval:smoke`: **built-in SIMULATED fixtures only** — 9 attempted, 8 completed, 1 error (intentional timeout fixture), 4 passed, 5 failed (intentional wrong-result, hidden-violation, high-value-bypass and unverifiable fixtures), 0 skipped. This validates the harness and checks; it is **not** a model score.
+- **Live 25+ official-intent results are pending.** No live mode, model call, hosted Supabase action or purchase flow was invoked in this task. Run the live command deliberately later and record its real summary; never fabricate results.
+- Tests: `src/lib/eval/{intents,evaluate,runner,report,cli-args,live}.test.ts` and `src/lib/security/secret-scan.test.ts` cover the evaluation and scanning logic; `npm test` passed **51 files / 505 tests**.
+- Secret scan: `npm run security:scan` prints filenames only on a match and never reads `.env*` files. Observed: `Secret scan passed: 179 file(s) checked, no matches.`
+- Build without local-only inputs: a temporary copy with no `.env.local` (or any `.env*`), no `data/twiggy_genie_v1/` and no `eval-reports/` completed `next build --webpack` successfully. The runtime reads its catalogue from the database; no build-time dataset or secret is needed.
+
+See `docs/RELEASE-CHECKLIST.md` for Codex deployment steps and `docs/WALKTHROUGH.md` for the interview outline and draft submission lines.
 
 ## Progress
 
@@ -441,8 +530,9 @@ Browser smoke checks used simulated API responses at 360 and 1440 pixels wide. B
 - [ ] Hosted catalogue import, commerce and isolation tests
 - [ ] Remote MCP and confirmation checks (all eight tools verified locally over loopback Streamable HTTP; hosted MCP and third-party clients remain)
 - [x] Local streaming Genie agent, server-side approvals and chat persistence (live model quality pending)
-- [x] Web UI, live cart and tracking (local implementation)
-- [ ] 25+ evaluations, deployment and submission checks
+- [x] Web UI, live cart and tracking (local implementation; simulated-response Chrome navigation checks; real browser walkthrough pending)
+- [x] Local evaluation runner, official intent validation, simulated fixture checks, secret scan and release docs (live 25+ evaluation pending)
+- [ ] Live 25+ evaluations, hosted checks, deployment and submission checks
 
 See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
 
@@ -458,5 +548,8 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Freebuff implemented Task 05: order confirmation and immutable snapshot migration, transactional placement with high-value second approval, trusted-time tracking timeline, safe cancellation, typed order services/routes, PGlite/service/store/route tests and documentation.
 - Codex reviewed Tasks 03–05, fixed budget ranking, menu availability, cart retries and confirmation handling, and added full-catalogue database checks.
 - Freebuff implemented Tasks 06–07: stateless remote MCP server, streaming Genie agent with MCP client, deterministic server-side approval state machine, chat migration and RPCs, event contract, scripted Groq and loopback MCP tests.
+- Freebuff implemented Task 08: responsive React web app (Browse, Genie, Cart, Orders, Profile and auth), typed client API wrappers, pure chat reducer, accessible components and 40 component/API tests. Browser visual checks and live backend walkthrough remain pending.
+- Freebuff implemented Task 09: offline-safe evaluation runner with official intent validation and deterministic subset, programmatic evidence checks, simulated fixtures and tests, secret scan, release checklist, walkthrough guide and updated documentation. Local checks passed (51 files / 505 tests, simulated smoke 9 fixtures, 40/40 intents validated, secret scan clean, build without `.env.local` or dataset). Live 25+ evaluation remains pending.
 - Codex restricted MCP client transport to HTTPS or local loopback and removed cart data from smoke-test logs.
 - Freebuff built the Task 08 interface and tests. Codex reviewed the UI, corrected local sign-in origins and menu availability labels, and checked responsive navigation.
+- Codex checked the offline runner and added guards against missing, mismatched or duplicate resume records.

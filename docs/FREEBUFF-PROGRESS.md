@@ -4,7 +4,7 @@ Use this file for handoffs across sessions. Read docs/FREEBUFF-QUEUE.md first. K
 
 ## Resume here
 
-Tasks 01–05 passed local review. Only the profiles migration has been verified on the hosted database. Hosted commerce checks are pending.
+Tasks 01–09 passed local checks. Only the profiles migration has been verified on the hosted database. Hosted commerce, browser, live model and live 25+ evaluation checks are pending.
 
 | Task | Status | Last check | Next action |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ Tasks 01–05 passed local review. Only the profiles migration has been verified
 | 06 MCP | LOCAL PASS | npm run check; 8 MCP protocol/schema tests; loopback SDK client | None |
 | 07 Genie | LOCAL PASS | npm run check; 38 focused chat tests (16 route, 20 events, 2 PGlite) | None |
 | 08 Web app | LOCAL PASS | UI, API helpers and Chrome smoke checks | Verify hosted sign-in and checkout |
-| 09 Evals and release | Pending | — | Read docs/FREEBUFF-09.md |
+| 09 Evals and release | LOCAL PASS | npm run check (51 files / 505 tests); 40/40 intents validated; simulated smoke 9 fixtures; secret scan clean; build without .env/data | Codex: hosted checks, live 25+ eval, commits |
 
 ## Per-task handoff
 
@@ -69,3 +69,15 @@ Status: LOCAL PASS.
 - Added responsive sign-in, browsing, Genie chat, cart, approvals, order tracking and profile editing.
 - Checked local sign-in origin validation with empty requests. Chrome navigation checks used simulated API responses at 360 and 1440 pixels wide.
 - Live authentication, populated cart checkout and hosted Genie still need end-to-end verification.
+
+## Task 09 | Evals and release
+
+Status: LOCAL PASS.
+
+- Files: `src/lib/eval/{types,intents,evaluate,report,runner,target,live,simulated,cli-args}.ts`, `scripts/eval.ts`, `src/lib/security/secret-scan.ts`, `scripts/secret-scan.ts`, tests `src/lib/eval/{intents,evaluate,runner,report,cli-args,live}.test.ts` and `src/lib/security/secret-scan.test.ts`, docs `docs/RELEASE-CHECKLIST.md` and `docs/WALKTHROUGH.md`, plus README/ARCHITECTURE updates, `.gitignore` (`/eval-reports/`) and `package.json` scripts (`eval`, `eval:validate`, `eval:smoke`, `eval:live`, `security:scan`).
+- Migration order (unchanged for release): `20261221000000_create_profiles.sql` → `20261222000000_create_catalogue.sql` → `20261223000000_create_cart.sql` → `20261224000000_create_orders.sql` → `20261225000000_create_chat.sql`. No new migration in Task 09.
+- Runner: default offline plan (`npm run eval` / `eval:validate`); `eval:smoke` runs 9 built-in SIMULATED fixtures (not official records or a model score); `eval:live` requires explicit `--live --target <trusted-origin>` (HTTPS, or loopback HTTP only; credentials/path/query rejected). Official intents: 40/40 valid; deterministic subset `core28` = IDs 1–28 covers all 8 behaviors and 6 cities; live profile budget is supplied budget or neutral ₹500, never inferred from expect. Follow-up approval `"yes"` only after real preview + clear matching question; second `"yes"` only for a distinct high-value question above ₹2,000; no direct placement calls. Reports: `eval-reports/report.json` and `summary.md` (ignored); cost unknown unless rates supplied and token usage complete; error/timeout/skip/unverifiable never pass; resume keeps completed+errored results and runs only missing/skipped cases based on the saved report.
+- Checks observed: `npm run check` passed (ESLint, typegen/tsc, **51 test files / 505 tests**, production build); `npm run catalogue:validate` and `npm run catalogue:verify` passed; `npm run eval:validate` passed (40/40 intents, no network); `npm run eval:smoke` completed with simulated fixtures (9 attempted, 8 completed, 1 intentional timeout error, 4 passed, 5 intentionally failed, 0 skipped); `npm run security:scan` passed (179 files checked, no matches; prints filenames only); `git diff --check` clean; a temporary copy with no `.env*`, no `data/twiggy_genie_v1/` and no `eval-reports/` built with `next build --webpack`.
+- Simulated boundaries: fake Supabase Auth/PostgREST HTTP, loopback real `/mcp`, scripted Groq SSE, PGlite and built-in eval fixtures. Not run: live Groq, hosted Supabase/migrations/import, hosted MCP or Inspector/third-party clients, real browser walkthrough, live 25+ evaluation, deployment.
+- Codex reran local checks and verified that resume retained all nine simulated results and rejected missing reports and mismatched targets.
+- Next action: Codex applies migrations 2–5 and imports the catalogue on hosted, verifies auth/token/chat/MCP and a real browser walkthrough, runs `npm run eval:live -- --target https://<host> --subset core28 --out eval-reports/live`, records real results, rotates secrets before deployment and submits before 27 December 11:59 PM IST while keeping the service available through 31 January.

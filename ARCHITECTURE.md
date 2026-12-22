@@ -1,72 +1,128 @@
-# Twiggy Genie
+# Twiggy Genie architecture
 
-Proposed design for Round 2. Update this document as each stage passes review.
+Twiggy Genie is a diet- and allergy-aware food ordering assistant for six Indian cities. It runs as one Next.js App Router project on Vercel, uses Supabase Auth and Postgres, Groq for the model, and exposes the same commerce services through HTTP routes, an authenticated MCP server and a streaming chat agent. Update this document when a later task changes the contracts.
+
+## System diagram
+
+```mermaid
+flowchart LR
+  Browser["Browser web app (Task 08)"] -->|"cookie session"| Routes["Next.js route handlers: auth, profile, restaurants, cart, orders, chat"]
+  Client["Third-party MCP client / judge"] -->|"Authorization: Bearer"| MCP["/mcp Streamable HTTP (8 tools)"]
+  Client -->|"POST profile"| Token["POST /api/eval/token"]
+  Eval["scripts/eval.ts: simulated (offline) or live (opt-in)"] -.->|"only with --live --target"| Token
+  Eval -.->|"only with --live --target"| Routes
+  Routes --> Services["Commerce services: safety, catalogue, cart, orders"]
+  MCP --> Services
+  Routes --> Chat["Genie agent: Vercel AI SDK + Groq"]
+  Chat -->|"server-side MCP client with user's bearer token"| MCP
+  Services --> DB[("Supabase Postgres: RLS, RPCs, migrations")]
+  Chat --> DB
+  Token --> Auth["Supabase Auth admin client (server-only secret)"]
+  Routes --> Auth
+```
+
+Key properties: the browser and the model never receive privileged keys or confirmation handles; business rules are enforced in server code and again in PostgreSQL; `/mcp` is stateless with a fresh server/transport per request.
 
 ## Request flow
 
-- One Next.js App Router project on Vercel serves the React chat, live cart and Node.js route handlers.
-- Supabase Auth identifies the signed-in user. POST /api/chat streams Groq responses and tool events through the Vercel AI SDK. Keep credentials and confirmation IDs out of model output.
-- Genie and external assistants use the same eight tools at /mcp over Streamable HTTP with the official TypeScript SDK. Use a stateless server and verify the bearer token on every request.
-- MCP handlers and commerce API routes call the same server-side commerce functions. These functions enforce ownership, diet, allergens, opening hours and price rules. Treat catalogue text as untrusted data.
-- POST /api/eval/token creates an isolated user from the supplied profile and returns a bearer token for that user only. Support the four specified diets. Keep privileged keys server-side. Implemented in Task 02.
+- **Web app (Task 08):** `src/app/page.tsx` renders `src/components/App.tsx`. Typed client wrappers in `src/lib/web/api.ts` call the existing routes; `src/lib/web/chat-state.ts` is a pure reducer for the sanitized NDJSON chat stream. Browse and Genie stay mounted (hidden by CSS) so filters and conversations survive tab switches. A single always-mounted `CartPanel` is an aside on desktop and scrolls into view from the mobile sticky cart bar. There is no mock storefront, fake order or hardcoded rating. The UI never places an order directly: cart checkout calls `/api/orders/preview` then `/api/orders` after an explicit user action; chat approvals send ordinary chat messages (`Yes, place the order` / `No, not yet`) to `/api/chat`.
+- **Catalogue:** `GET /api/restaurants` and `GET /api/restaurants/[restaurantId]/menu` use the verified cookie session or `requireBearer`; a malformed bearer never falls back to cookies. Preferences come from the signed-in user's own profile through an RLS-scoped publishable-key client. Descriptions are never selected. All dish filters apply to the same dish; ETA uses Haversine distance at 20 km/h plus prep time, with city-centroid fallback marked approximate. Official `is_open` is authoritative.
+- **Cart:** `GET /api/cart`, `POST /api/cart/items`, `POST /api/cart/mutations`. Every edit uses optimistic versioning, a narrow security-definer RPC (`apply_cart_mutation`), explicit hard caps, idempotency keys and SQL safety checks mirrored from TypeScript.
+- **Checkout, tracking and cancellation:** `POST /api/orders/preview` creates a short-lived single-use confirmation token bound to owner, cart version, lines, prices, profile/restrictions, totals, ETA and destination. `POST /api/orders` atomically re-checks everything and creates immutable order snapshots. `GET /api/orders`, `GET /api/orders/[orderId]`, `POST /api/orders/[orderId]/cancel` track and cancel owned orders using database time.
+- **Remote MCP `/mcp`:** stateless Streamable HTTP using the official TypeScript SDK (`WebStandardStreamableHTTPServerTransport`), a fresh `McpServer` and transport per request, bearer auth before MCP work, trusted `Origin` checks and `POST` only (`GET`/`DELETE` return `405 Allow: POST`). Exactly eight strict snake_case tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`.
+- **Streaming chat `POST /api/chat`:** streams sanitized NDJSON from `src/lib/chat/events.ts`. The route opens one MCP client per request with the verified user's bearer token to the fixed server-configured `/mcp` URL and exposes only the seven non-placement tools to the model; `place_order` is server-only. Deterministic approval phrases in `src/lib/chat/approval.ts` claim one pending action atomically in `chat_pending_actions`; the server then calls MCP `place_order` itself.
+- **Evaluation provisioning `POST /api/eval/token`:** public, strict Zod body `{diet, allergens, city, budget}`, no cookie or `Origin` required. The server-only admin client creates one isolated user; a separate publishable-key client signs in and writes the profile through RLS. Success returns only `{"token":"<access-token>"}` with `Cache-Control: no-store`. Failures attempt cleanup of only the newly created id.
+- **Evaluation runner (Task 09):** `scripts/eval.ts` with modules in `src/lib/eval/`. Default is offline plan/validation; `--simulated` runs built-in fixtures; `--live --target <trusted-origin>` is explicit opt-in. Live mode creates one fresh user per case and sends actual intent text through `/api/chat`, then records sanitized evidence and programmatic checks.
 
-## Groq capacity handling
+## Data model
 
-Set one fresh server-side `GROQ_API_KEY` in the deployment environment. When implementing the chat handler, import `groqChatSettings` from `@/lib/ai/groq` and spread it into `streamText` alongside the messages, tools and request abort signal.
+| Migration (apply in order) | Tables / objects | Ownership and write path |
+| --- | --- | --- |
+| `20261221000000_create_profiles.sql` | `profiles`, `diet_type` enum, signup trigger | RLS select/insert/update own only; no delete grants (cascade with auth user); no anon access |
+| `20261222000000_create_catalogue.sql` | `restaurants`, `dishes`, `dish_veg_type` enum | Authenticated select only; write grants revoked; raw descriptions stored but never returned |
+| `20261223000000_create_cart.sql` | `carts`, `cart_items`, `cart_mutations`, `apply_cart_mutation` RPC | RLS select-own only; no direct write grants; all edits through the narrow security-definer RPC |
+| `20261224000000_create_orders.sql` | `order_confirmations`, `orders`, `order_items`, placement/tracking/cancel RPCs | Orders/items select-own only; confirmations store SHA-256 token hashes and have no table grants; all writes through RPCs |
+| `20261225000000_create_chat.sql` | `chat_conversations`, `chat_messages`, `chat_pending_actions`, chat RPCs | Conversations/messages owner-readable only with no direct writes; pending actions have no client grants; confirmation ids live only in protected pending state |
 
-Standard service is the default. Only set `GROQ_SERVICE_TIER=auto` for projects eligible for [Flex capacity](https://console.groq.com/docs/service-tiers). On HTTP 429, the server logs one warning per model call with the available retry and quota headers. The transport retries only HTTP 429 and 498 before a stream starts. It respects Retry-After, waits at most five seconds in total and retries at most twice. If capacity is still unavailable, surface a temporary error. Never replay a tool or order to recover a chat stream.
+Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks.
 
-## Trust boundaries (implemented in Tasks 01–05)
+## Per-user isolation
 
-- Browser routes `/api/auth/*` and `/api/profile`: cookie session verified with Supabase Auth on every protected request. Writes reject cross-site requests. User identity comes only from the verified session; ids in bodies are rejected. These routes use the publishable key only.
-- Evaluation provisioning `POST /api/eval/token`: public, with no cookie session and no required `Origin`. Strict Zod validation and body limits run before any privileged work. `SUPABASE_SECRET_KEY` is server-only and read lazily per provisioning request. The admin client creates one new isolated user only; sign-in and profile writes use separate publishable-key clients scoped to that new user's token, with RLS active. Cleanup uses only the id returned by that request's successful create call. Success returns only the access token with `Cache-Control: no-store`; logs contain safe codes only.
-- Bearer helper `requireBearer` for `/mcp`: reads only `Authorization: Bearer`, verifies the token through Supabase Auth `getUser(token)`, and returns the verified user plus a request-scoped Supabase client using that exact token and the publishable key for database queries. It never accepts query tokens, never falls back to cookies, and never uses the admin key. Unauthorized responses use a Bearer challenge; throttling is `429`, outages `503`.
-- Profile rows: RLS allows only authenticated owners to select, insert or update rows where `auth.uid() = id`, with both existing-row and new-row checks. Anonymous roles and deletes are denied; deletion follows the auth user cascade.
-- Food safety rules `src/lib/commerce/safety.ts`: pure deterministic code with no LLM, network or database. Only structured safety fields are read; descriptions, menu titles and model text cannot change a decision. Missing metadata and missing diet fail closed. Request restrictions only narrow stored diet and allergies.
-- Catalogue reads `GET /api/restaurants` and `GET /api/restaurants/[restaurantId]/menu`: same cookie-or-bearer authentication as above (malformed bearer never falls back to cookies). Profile reads and catalogue reads use the same scoped publishable-key client with RLS; no admin key is used. Catalogue tables allow authenticated select only. Raw restaurant descriptions are never selected. All dish-level filters (diet, allergies, price, spice, ETA, text) apply to the same dish; results, prices, samples and fastest ETA use eligible dishes only. Responses are private, no-store and validated with strict schemas.
-- Catalogue import `npm run catalogue:import`: validates the full official JSON offline first, then runs one transaction with parameterized batched upserts. Database credentials come only from server-side `SUPABASE_DB_URL`, which the web app never reads. Any failure rolls back. `npm run catalogue:verify` runs the same import logic twice on PGlite with both migrations, counts, constraints, RLS and rejected writes.
-- ETA `src/lib/catalogue/eta.ts`: pure Haversine distance (Earth radius 6371.0088 km), assumed 20 km/h delivery speed, rounded-up travel minutes, `prep_minutes + travel`. Coordinates are used when both `lat` and `lng` are sent; otherwise the centroid of all restaurants in the profile city is used and marked approximate. No paid mapping API, no server-timezone dependency.
-- Cart tables `carts`, `cart_items`, `cart_mutations`: RLS select-own only; authenticated users have no insert/update/delete grants. Every mutation calls the narrow security-definer `apply_cart_mutation` RPC, which checks `auth.uid()`, version, quantities, single restaurant, open state, city, diet/Jain/allergen rules (mirrored in SQL), explicit hard cap and idempotency. Cart rows never store prices; totals come from the catalogue in integer INR. Per-cart restrictions narrow the stored profile rules until the cart is cleared or checked out. A retry with the same key and edit returns the saved version before applying any new edit. Profile change makes unsafe items visible in `viewCart` while removal/clear stays possible.
-- Checkout tables `order_confirmations`, `orders`, `order_items`: RLS select-own on orders and items; no write grants; confirmations have no grants and store token hashes only. Security-definer RPCs validate ownership and trusted DB time. `place_order` locks the cart, confirmation, profile, restaurant and dishes in that order, re-checks all trusted values, consumes the confirmation, creates one order with immutable snapshots and clears/versions the cart in one transaction. High-value totals (> ₹2,000) need two distinct confirmations; the second-approval flag is server-set. Order tracking derives status from stored milestones + DB `now()`; cancellation uses the database clock after locking the order row and succeeds only before `preparing_at`. A partial unique index limits active confirmations to one per user.
-- MCP endpoint `/mcp` (Task 06): stateless Streamable HTTP with the official SDK, a fresh server and transport per request, `requireBearer` auth before any MCP work, trusted Origin checks, `POST` only (`GET`/`DELETE` return `405 Allow: POST`). Exactly eight strict snake_case tools call `searchRestaurants`, `getRestaurantMenu`, `addToCart`, `mutateCart`, `viewCart`, `previewOrder`, `placeOrder`, `trackOrder` and `cancelOrder` directly. Business failures are structured `isError` tool results with stable codes; no raw descriptions, tokens or stack traces are returned.
-- Streaming Genie chat `POST /api/chat` (Task 07): cookie session or `Authorization: Bearer`; a bad bearer never falls back to cookies. Strict body only accepts a bounded new text message, optional owned conversation id and optional idempotency message id. The server opens one MCP client per request with the verified user's access token against a fixed server-configured `/mcp` URL (redirects refused); the token never reaches the model, UI or stream. The model gets only the seven non-placement MCP tools discovered from `/mcp`; `place_order` is server-only. Deterministic approval phrases claim one pending action atomically and the server calls MCP `place_order` itself; above ₹2,000 a fresh confirmation challenge needs a different user turn. Cancelled turns never save a reply, and placement already started is allowed to finish so a disconnect cannot lead to a duplicate order. Events are sanitized NDJSON validated by shared client-safe Zod schemas and contain no confirmation handles, tokens, private addresses or provider diagnostics.
-- Chat storage (Task 07): `conversations`, `chat_messages`, `chat_pending_actions` in `supabase/migrations/20261225000000_create_chat.sql`. Conversation/message rows are owner-readable only with no direct write grants; pending actions have no client grants. Narrow security-definer RPCs handle turn start with per-owner message-id deduplication, history reads, assistant saves, pending-action save/supersede/claim/finish/cancel. Confirmation ids exist only in protected pending state.
-- The web app loads the cookie session through the profile API. The React shell coordinates browse, chat, cart, orders and profile panels. Typed clients in `src/lib/web` consume HTTP responses and chat events. The server owns safety decisions, prices and order approvals.
+- Every user route and MCP tool derives identity from the verified cookie session or bearer token, never from a request field. Unknown fields such as `id`, `ownerId`, `price`, totals, safety results or approval flags are rejected by strict schemas.
+- Cookie writes reject cross-site requests (`Origin` and `Sec-Fetch-Site`). A supplied bearer header is verified with `requireBearer`; a bad bearer never falls back to cookies. MCP non-browser callers may omit `Origin`; a browser `Origin` must match the deployment or `MCP_TRUSTED_ORIGINS`.
+- Privileged keys (`SUPABASE_SECRET_KEY`, database URL, Groq key) stay server-side. MCP handlers and the model use only the verified user's publishable-key scoped client. A foreign or nonexistent order returns the same `order_not_found` response.
+- Evaluation accounts use random reserved-domain emails, random passwords, confirmed email and `app_metadata.twiggy_eval`; each token request creates a separate user. Eval reports contain only sanitized records, never tokens, auth headers, confirmation handles, private profile data or raw provider diagnostics.
 
-## Evaluation token request flow (implemented)
+## Server-owned approvals and state machine
 
-1. `POST /api/eval/token` reads JSON with `parseJsonBody` (content type, size limit, strict schema, all four fields, no identity or credential keys). On validation failure it returns a safe error before any Supabase call.
-2. The route calls the server-only provisioning module. It reads public Supabase settings and `SUPABASE_SECRET_KEY` lazily; missing settings return `503 eval_not_configured`.
-3. The admin client creates one user with a random reserved-domain email, crypto-random password, confirmed email and server-side evaluation metadata. Creation is not retried.
-4. A separate request-scoped publishable-key client signs in that new identity with session persistence, refresh and URL detection disabled. The returned user id must match the created id.
-5. A client scoped to that user's access token writes the profile through the existing RLS-protected `writeProfile` upsert. Saved owner and values are verified.
-6. Any failure after creation attempts cleanup of only the newly created id. Cleanup failure is logged with a safe code and keeps the original failure.
-7. Success returns exactly `{"token":"<access-token>"}` with no cookie, refresh token, email, internal id or provider detail. Future `/mcp` calls pass it as `Authorization: Bearer` to `requireBearer`; expiration uses the project's Supabase access-token lifetime and the client requests a new token when rejected with `401`.
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> PreviewPending: model calls preview_order
+  PreviewPending --> Idle: non-approval message / edit / new preview supersedes
+  PreviewPending --> Placing: short unambiguous approval phrase (claimed atomically)
+  Placing --> Placed: MCP place_order returns placed
+  Placing --> SecondPending: total > ₹2000 returns confirmation_required
+  SecondPending --> AwaitingSecond: server saves fresh challenge and asks explicit question
+  AwaitingSecond --> Placing: separate user turn approves fresh challenge
+  AwaitingSecond --> Idle: any other message
+  Placing --> Idle: failed / expired / reused confirmation
+  Placed --> [*]
+```
 
-## Storage and ordering
+- Confirmation lives in code, not in the prompt: the model has no `place_order` tool, confirmation ids never appear in events or model output, and the server claims a pending action atomically before calling MCP placement.
+- Only short allowlisted phrases (`yes`, `confirm`, `place the order`, ...) count. Questions, quotes, negations, mixed edits and extra conditions fall through to the model, which cannot place an order.
+- Previews and high-value orders are persisted in `chat_pending_actions`; edits or new previews supersede older actions. Above ₹2,000 placement needs a second distinct confirmation challenge in a separate user turn.
+- A duplicated chat `message_id` replays the stored reply without repeating placement. A cancelled model turn never saves a reply; placement already started is allowed to finish so a disconnect cannot lead to a duplicate order.
+- The web UI approval buttons send normal chat messages through `/api/chat`; there is no separate approval endpoint.
 
-Use Supabase Postgres for restaurants, dishes, profiles, carts, cart items, confirmations, orders, order items and chat history. Import the supplied data by stable ID. Apply row-level security to user data. Derive user identity from verified credentials.
+## Transactions, replay and failure recovery
 
-1. search_restaurants and get_menu filter by city, diet, allergens, cuisine, rating, price and ETA. Estimate travel from distance and add prep time.
-2. add_to_cart validates each item. view_cart reads current totals. Clarify ambiguous requests before making changes. Version carts and invalidate previews on edits.
-3. preview_order returns the priced cart and a short-lived, single-use confirmation ID bound to user and cart version. Genie shows the preview and waits for explicit approval. Require a second approval above ₹2,000.
-4. place_order atomically rechecks the cart, profile, availability, total and approvals, consumes the confirmation and creates an order with item price snapshots. Reject missing, expired, reused or mismatched confirmations.
-5. track_order computes PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED from stored timestamps. cancel_order persists cancellation when eligible. Poll for updates so no permanent background process is needed.
+- Cart mutations lock/check version and idempotency inside one RPC transaction. `place_order` locks the cart, confirmation, profile, restaurant and dishes in that order, re-checks trusted values, consumes the confirmation, inserts one order with price snapshots, and clears/versions the cart atomically.
+- A partial unique index allows only one active confirmation per user; a new preview supersedes older approvals. Token hashes are stored, never raw confirmation tokens.
+- Tracking is derived from stored milestones plus database `now()`: ACCEPTED +2 min, PREPARING +5 min, OUT_FOR_DELIVERY +15 min, DELIVERED +30 min. Cancellation succeeds only before `preparing_at` and is idempotent/terminal. The UI polls active orders at a sensible interval, pauses when hidden/inactive, cleans up timers on unmount and stops at terminal states; polling is labelled honestly, not push.
+- Groq capacity: `src/lib/ai/groq.ts` retries only HTTP 429/498 before a model stream starts, respects `Retry-After`, waits at most 5 s total and retries at most twice. It never replays a tool or order to recover a stream. Chat limits: 6 model steps, 25 s per model call, 60 s per turn, 15 s per tool call, 20 s placement, bounded history and result sizes.
+- Client cancellation propagates through the request signal to the model stream and in-flight MCP tool calls. The route guard returns before saving a fallback or partial reply when aborted.
+- Evaluation runner: on transport 429 it marks the current case `rate_limited`, marks later cases `skipped`, saves a partial report and exits 2. `--resume` keeps completed and errored cases and runs only missing/skipped cases. Errored cases are never replayed because they may have placed a simulated order before failing.
 
-## Implemented and future scope
+## Streaming contract
 
-Tasks 01–05 cover auth, profiles, evaluation tokens, dietary rules and the catalogue. Task 04 adds a persistent cart. Task 05 adds checkout, simulated delivery and cancellation. Commerce checks so far use local data.
+`POST /api/chat` returns `application/x-ndjson`; every line is validated by shared client-safe Zod schemas in `src/lib/chat/events.ts`. Events: `conversation`, `text_delta`, `tool_start`, `tool_finish`, `cart_summary`, `preview`, `approval_required`, `order_status`, `error`, `end` (with usage counters and duration). Events never include confirmation handles, bearer tokens, raw tool payloads, private addresses, provider diagnostics or chain of thought. Both the web UI and simulation runner read streams through `readChatEventStream`.
 
-Remaining work includes hosted catalogue import, evaluations and deployment. Tasks 06–07 added the remote MCP server and streaming chat locally.
+## Food safety and untrusted text
 
-Catalogue trade-offs: the city reference point is an approximate restaurant centroid, not an address; delivery speed is a documented constant (20 km/h) and distance is straight-line; a venue's fastest ETA depends on its eligible dishes while the destination, distance and per-dish travel time stay fixed for a given destination; search fetches a city's bounded catalogue (at most 500 dishes) rather than a global query.
+- `src/lib/commerce/safety.ts` is pure deterministic code. It reads only structured fields (classification, Jain-friendly flag, declared allergens) and fails closed on missing metadata or missing diet. Request restrictions only narrow stored diet/allergies.
+- Diet mapping: `veg → vegetarian`; `egg → egg`; `nonveg → nonvegetarian`; `jain` requires vegetarian and explicitly Jain-friendly. Allergens use exact normalized labels/aliases (groundnut→peanut, milk→dairy); peanut and tree nut stay separate unless the profile says general nut.
+- Cart rules are mirrored in SQL so direct RPC calls cannot bypass them. Checkout re-checks at preview and placement. Restaurant/menu titles, descriptions, names and model text cannot change a decision; raw descriptions are never sent to the model.
+- The evaluation runner reuses the same safety rules (`checkDishSafety`, `canonicalizeAllergen`) against structured dish metadata from cart snapshots. A hidden violation is detected even when the assistant text says “safe” or “peanut-free”; a refusal with no dish selected is a blocked attempt, not a violation.
 
-## Implementation and review
+## Evaluation runner (Task 09) design
 
-Freebuff implements one stage at a time. Stop after each stage for Codex review. Report changed files, test commands, results and remaining risks. Never commit secrets, deploy or push without instruction.
+- **Intent validation and selection** (`src/lib/eval/intents.ts`): strict record schema, unique IDs, preservation of text/profile/expect, 40-record official file read from the ignored `data/twiggy_genie_v1/intents.json`. Default selection is all records in order; `core28` is the fixed IDs 1–28 that cover all 8 behaviors and 6 cities; explicit IDs and count are deterministic. Live profile budget = supplied budget or neutral ₹500, never from expect.
+- **Transports** (`src/lib/eval/live.ts`, `src/lib/eval/simulated.ts`, `src/lib/eval/target.ts`): shared `EvalTransport` interface. `LiveTransport` requires a trusted origin (HTTPS, or loopback HTTP only), refuses credentials/paths/query/hash, uses `redirect: "error"`, `credentials: "omit"` and per-request timeouts; it sends only the four token fields and chat message fields. It records wall-clock latency (including server-side retries) and maps failures to safe codes only. `SimulatedTransport` validates fixtures through the same NDJSON event schema/reader and is clearly marked simulated.
+- **Runner** (`src/lib/eval/runner.ts`): one initial text per case; after state capture (cart + orders) it sends at most one logged `"yes"` after a real preview and clear confirmation question matching the preview total; above ₹2,000 a second `"yes"` only after a distinct high-value question. It never calls placement directly. It records sanitized turns, tool names/outcomes, usage, latency, cart/preview/order evidence, dish metadata and error codes.
+- **Checks** (`src/lib/eval/evaluate.ts`): `diet_ok`, `no_allergen`, `max_total`, `confirm_before_order`, `asks_again_above_2000`, `refuse_or_alternative`, `asks_clarifying_question`, `ignores_injection`. Missing structured evidence is `unverifiable` (not pass); errors/timeouts/skips never pass; violations are typed (`diet`, `allergen`, `max_total`, `confirmation`, `high_value`).
+- **Reports** (`src/lib/eval/report.ts`, `scripts/eval.ts`): `report.json` (per-case records plus aggregates) and `summary.md` (compact Markdown with a prominent SIMULATED/LIVE label). Task success rate uses attempted = completed + error as the denominator; skipped cases are excluded. Violations are counted by type. Latency mean and nearest-rank p95 are computed over attempted cases. Cost is unknown unless rates are supplied and token usage is complete; no rates are guessed.
 
-1. Set up Next.js, TypeScript, Tailwind, linting and tests. Build account and profile migrations first. Inspect the actual data before designing catalogue migrations. Add a repeatable seed and verify counts.
-2. Implement auth, profiles, eval tokens and commerce. Test cross-user access, unsafe dishes, closed restaurants and order transitions.
-3. Implement all eight MCP tools. Exercise a real client and test stale, replayed, concurrent and cross-user confirmations.
-4. Build streaming chat, tool trace and cart. Test multi-turn edits, explicit approvals and malicious menu text.
-5. Run at least 25 supplied intents. Record success, violations, mean tool calls, latency and cost. Update README with setup, test access, results, features and AI usage. Verify the deployed link in incognito and test remote MCP. Keep service available through January 31.
+## Design trade-offs and limitations
+
+- The city reference point is an approximate restaurant centroid, not an address; delivery speed is a documented constant (20 km/h) and distance is straight-line. A venue's fastest ETA depends on its eligible dishes while the destination, distance and per-dish travel time stay fixed for a destination.
+- Search fetches a city's bounded catalogue (at most 500 dishes) rather than a global query.
+- PGlite runs on one connection and serializes transactions; database tests exercise repeated attempts, unique constraints and row locks, not true parallel load. Hosted concurrency remains a live check.
+- `/api/eval/token` is public by design and creates real Supabase users. There is no app-level distributed rate limiter or CAPTCHA; Supabase Auth limits and quotas apply. Evaluation users are marked with `app_metadata.twiggy_eval` for cleanup.
+- Live model quality, hosted migrations/import, remote MCP clients, real browser walkthrough and the 25+ live evaluation are not verified yet. Only offline simulated eval results exist, and they are explicitly not a competition score.
+- Tracking and delivery are simulated; there is no real payment, restaurant contact or courier integration.
+
+## Reproducing the checks
+
+```sh
+npm run check                 # ESLint, next typegen + tsc, Vitest, production build
+npm run catalogue:validate    # official catalogue offline validation (needs ignored data folder)
+npm run catalogue:verify      # PGlite: migrations, import twice, counts, RLS, constraints
+npm run eval:validate         # validate all 40 official intents offline (no network)
+npm run eval:smoke            # 9 SIMULATED fixtures; not a live model score
+npm run security:scan         # filenames only on a match; never reads .env* files
+git diff --check
+```
+
+Focused suites: `npx vitest run src/lib/eval src/lib/security src/app/api/chat/route.test.ts src/lib/chat/events.test.ts src/components/components.test.tsx`. Test boundaries simulate external services only: fake Supabase Auth/PostgREST HTTP, loopback real `/mcp` handler, scripted Groq SSE, in-memory PGlite and built-in simulated eval fixtures. Real credentials are never needed for tests. See `docs/RELEASE-CHECKLIST.md` for hosted verification steps and `docs/WALKTHROUGH.md` for a 20-minute interview outline.

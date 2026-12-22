@@ -1,0 +1,61 @@
+# Twiggy Genie | 20-minute interview walkthrough
+
+Use this outline to explain the project in about 20 minutes. Reference real files and test names; run commands only when asked. All tests below run locally without credentials.
+
+## 0–3 min | Problem and shape
+
+- One Next.js app serves the responsive web app, HTTP routes and stateless `/mcp`; Supabase provides Auth/Postgres; Groq runs the model; Vercel hosts it.
+- Eight MCP tools are the single commerce interface: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`. Routes and tools call the same services (`src/lib/mcp/tools.ts`).
+- Safety is about structured data: `src/lib/commerce/safety.ts` `checkDishSafety` checks diet, Jain, allergens (`canonicalizeAllergen`), and fails closed on missing metadata. Descriptions and model text are untrusted data; raw descriptions are never selected for the agent.
+
+## 3–7 min | Why confirmation lives in code
+
+- The model never gets `place_order`; it receives only the seven non-placement MCP tools discovered from `/mcp` (`src/lib/chat/service.ts`, `MODEL_TOOL_DEFINITIONS` / `buildModelTools`).
+- `src/lib/chat/approval.ts` `isExplicitApproval` accepts only short allowlisted phrases (`yes`, `confirm`, `place the order`, ...). Negations, quotes, questions and mixed edits are rejected.
+- `runChatTurn` in `src/lib/chat/service.ts` handles an approval by calling the security-definer RPC `claimPendingAction` (one winner across concurrent requests), then `runApprovalTurn` calls MCP `place_order` with the stored confirmation id. Confirmation ids never reach the model, stream or UI.
+- `preview_order` emits a `preview` and an `approval_required` question and stores the pending action without placing.
+- Above ₹2,000, `runApprovalTurn` sees `confirmation_required` from `place_order`, saves a fresh `second_approval` challenge and asks a distinct question; a different user turn must approve. SQL in `20261224000000_create_orders.sql` enforces the same rule and atomic placement.
+- A duplicated `message_id` replays the saved reply without repeating placement; a cancelled model turn saves no reply, and placement already started is allowed to finish (test: `"keeps a placed order durable when the client disconnects and deduplicates the retry"` in `src/app/api/chat/route.test.ts`).
+- Web UI approval buttons send normal chat messages (`Yes, place the order` / `No, not yet`) through `/api/chat`; there is no approval backdoor endpoint.
+
+## 7–11 min | How the agent decides to act or ask
+
+- `SYSTEM_PROMPT` in `src/lib/chat/service.ts` asks for concise replies, use of tools only, one focused clarification when a referent is unclear, and no invented prices/statuses. The prompt is not the enforcement layer; server checks are.
+- Read-only searches and menus come from `src/lib/catalogue/service.ts` (filters apply to the same dish; ETA via `src/lib/catalogue/eta.ts`, 20 km/h, city-centroid fallback marked approximate).
+- Cart edits go through `apply_cart_mutation` in `20261223000000_create_cart.sql`: version, single restaurant, open state, city, diet/Jain/allergen rules mirrored in SQL, hard cap and idempotency. Chat tool calls get idempotency keys derived from `message_id` + tool call id.
+- `cancel_order` is blocked by the route service unless the order id appeared in the conversation (test: `"does not allow cancel_order for an order id not present in the conversation"`).
+- Streaming uses sanitized NDJSON schemas shared by the server, web UI and eval runner (`src/lib/chat/events.ts`: `readChatEventStream`, `chatEventSchema`). Events never carry tokens, confirmation ids, raw addresses or provider errors.
+- The web app (`src/components/App.tsx`, `CartPanel.tsx`, `ChatPanel.tsx`, `OrdersPanel.tsx`) syncs a single cart panel with manual and chat edits, confirms restaurant swaps, reloads on version conflicts, polls active orders and pauses when hidden, and labels deliveries as simulated.
+
+## 11–14 min | One real failure observed and fixed
+
+- Task 07 cancellation bug: when a client aborted a streamed model turn, `runModelTurn` could still save a fallback/partial assistant reply after the abort. That would leave a cancelled turn in conversation history.
+- Fix: after the model stream loop, check `turnSignal.aborted` and return before saving any fallback text; also propagate the request/stream `cancel()` signal into the model stream and in-flight MCP tool calls. Placement already started is intentionally allowed to finish to avoid duplicate orders.
+- Regression test: `"cancels a streamed model turn without saving a cancelled reply"` in `src/app/api/chat/route.test.ts`. Run focused with:
+  `npx vitest run src/app/api/chat/route.test.ts -t "cancels a streamed model turn"`
+- Related tests: `"requires both explicit approvals for totals above ₹2,000"`, `"recovers safely from a stale cart or changed price without placing an order"`, `"keeps allergens enforced and treats retrieved menu text as untrusted data"`.
+
+## 14–17 min | Debugging steps
+
+- Start with the smallest layer: pure functions (`checkDishSafety`, `isExplicitApproval`, `evaluateChecks`) before routes; PGlite tests for SQL (`src/lib/chat/chat.db.test.ts`, `src/lib/orders/orders.db.test.ts`, `src/lib/cart/cart.db.test.ts`); route tests with fake Supabase HTTP (`src/test/fake-supabase.ts`), loopback real `/mcp` handler and scripted Groq SSE (`src/test/scripted-groq.ts`).
+- Commands: `npm run check`; focused `npx vitest run src/lib/eval src/lib/security`; `npm run eval:validate`; `npm run eval:smoke`; `npm run security:scan`.
+- Evaluation harness (`src/lib/eval/`): `parseIntents`/`selectIntents` validate the 40 official records offline and select `core28`; `LiveTransport` (`parseTrustedTarget`, `redirect: "error"`, `credentials: "omit"`) only talks to a trusted origin; `runEvaluation` logs approval turns only after a real preview and clear question; `evaluateChecks` uses structured dish evidence and shared safety rules, never reassuring prose. Missing usage gives `cost.usd = null`; errors/timeouts/skips never pass; resume keeps errored cases and never replays a purchase.
+- Offline observed results: 40/40 official intents valid; 9 simulated fixtures (4 passed, 5 intentionally failed including wrong result, hidden allergen, high-value bypass and unverifiable case; 1 intentional timeout error); `npm test` 51 files / 505 tests; secret scan 177 files, no matches.
+- Secret handling: `.env.local` and `data/twiggy_genie_v1/` and `eval-reports/` stay out of Git; `security:scan` prints filenames only and skips `.env*`.
+
+## 17–20 min | What remains and trade-offs
+
+- Pending live checks: hosted migrations 2–5 and catalogue import; hosted auth/eval token/chat with real Groq; real browser walkthrough at desktop and 360 px; hosted MCP Inspector/third-party client; the required **25+ live official-intent evaluation** (no live run yet; do not present simulated results as live).
+- Trade-offs: city centroid is approximate, not an address; straight-line distance at fixed 20 km/h; bounded city catalogue query; single-connection PGlite tests simulate concurrency with locks/unique constraints rather than parallel load; public `/api/eval/token` depends on Supabase quotas; delivery is simulated.
+- Bonus: Hinglish sample prompts such as `Budget ₹300 mein accha dinner suggest karo` are sent as ordinary chat text with the same server safety/pricing checks. Verified only at the static/unit level; live Hinglish model quality was not run. Voice input is not implemented.
+- Next steps for Codex: see `docs/RELEASE-CHECKLIST.md` for migrations, Vercel settings, secret rotation, Incognito walkthrough, MCP/live-eval checks and deadlines (submission 27 December 11:59 PM IST; availability through 31 January).
+
+## Draft submission lines (not submitted)
+
+Use only if they still match verified behavior at submission time. These lines describe local verification only and do not claim live results:
+
+1. Twiggy Genie is a diet- and allergy-safe food-ordering agent for six Indian cities, with eight authenticated MCP tools and a streaming Genie chat built on Next.js, Supabase and Groq.
+2. Safety, pricing, cart rules and two-step confirmation are enforced in code and PostgreSQL rather than in prompts, so neither the model nor the UI can skip them.
+3. Verified locally with 505 automated tests, offline validation of all 40 official intents, 9 clearly marked simulated evaluation fixtures, a clean secret scan and a build without local secrets or datasets; the live 25+ evaluation and hosted checks remain pending.
+
+(If live evaluation is completed before submission, replace line 3 with the actual observed live numbers only, keeping the denominator and any violations or unknown cost visible. Do not submit these lines without checking they are still true.)
