@@ -13,24 +13,43 @@ import {
   type SessionState,
 } from "@/lib/web/api";
 import { newClientId } from "@/lib/web/chat-state";
-import { formatInr, orderStatusLabel } from "@/lib/web/format";
+import { dietLabel, formatInr, orderStatusLabel } from "@/lib/web/format";
 import { AuthPanel } from "@/components/AuthPanel";
+import { AppearanceMenu } from "@/components/AppearanceMenu";
+import { BowlArt } from "@/components/BowlArt";
 import { BrowsePanel } from "@/components/BrowsePanel";
 import { CartPanel } from "@/components/CartPanel";
 import { ChatPanel } from "@/components/ChatPanel";
 import { OrdersPanel, type OrderStatusUpdate } from "@/components/OrdersPanel";
 import { ProfilePanel } from "@/components/ProfilePanel";
-import { CartIcon, CloseIcon, SproutMark } from "@/components/Icons";
+import { Button, Sheet, Skeleton, StatusNotice } from "@/components/ui";
+import {
+  BowlMark,
+  CartIcon,
+  ChevronLeftIcon,
+  ClockIcon,
+  CloseIcon,
+  MapPinIcon,
+  SearchIcon,
+  SparkleIcon,
+} from "@/components/Icons";
 
 type Tab = "browse" | "chat" | "orders" | "profile";
 type SessionLoad = SessionState | { status: "loading" };
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "browse", label: "Browse" },
-  { id: "chat", label: "Genie" },
+  { id: "chat", label: "Ask Genie" },
   { id: "orders", label: "Orders" },
   { id: "profile", label: "Profile" },
 ];
+
+function tabIcon(id: Tab, className = "h-5 w-5") {
+  if (id === "browse") return <SearchIcon className={className} />;
+  if (id === "chat") return <SparkleIcon className={className} />;
+  if (id === "orders") return <ClockIcon className={className} />;
+  return <BowlMark className={className} />;
+}
 
 function withCartMeta(
   input: MutateCartInput,
@@ -61,6 +80,7 @@ export function App() {
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
   const [cartMessage, setCartMessage] = useState<string | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
   const [banner, setBanner] = useState<{ tone: "info" | "error"; text: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [pendingSwap, setPendingSwap] = useState<{
@@ -71,6 +91,9 @@ export function App() {
   const [orderUpdates, setOrderUpdates] = useState<OrderStatusUpdate[]>([]);
   const [ordersRefreshKey, setOrdersRefreshKey] = useState(0);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [chatDraftRequest, setChatDraftRequest] = useState<{ text: string; nonce: number } | null>(
+    null,
+  );
 
   const cartBusyRef = useRef(false);
   const announceTimer = useRef<number | null>(null);
@@ -101,6 +124,8 @@ export function App() {
     cartBusyRef.current = false;
     setBanner(null);
     setPendingSwap(null);
+    setCartOpen(false);
+    setChatDraftRequest(null);
     setOrderUpdates([]);
     setSessionNotice("Your session ended. Sign in again to continue.");
     announce("Your session ended. Sign in again.");
@@ -289,6 +314,8 @@ export function App() {
     setCartBusy(false);
     cartBusyRef.current = false;
     setPendingSwap(null);
+    setCartOpen(false);
+    setChatDraftRequest(null);
     setOrderUpdates([]);
     setOrdersRefreshKey(0);
     setBanner(null);
@@ -307,72 +334,61 @@ export function App() {
   }, [pendingSwap]);
 
   function scrollToCart() {
-    const reduceMotion =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    cartSectionRef.current?.scrollIntoView({
-      behavior: reduceMotion ? "auto" : "smooth",
-      block: "start",
-    });
+    if (window.matchMedia("(min-width: 1024px)").matches) {
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      cartSectionRef.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    } else {
+      setCartMessage(null);
+      setCartOpen(true);
+    }
+  }
+
+  function openGenieWithDraft(text: string) {
+    setChatDraftRequest({ text, nonce: Date.now() });
+    setTab("chat");
   }
 
   const signedIn = session.status === "signed_in";
   const profile = session.status === "signed_in" ? session.profile : null;
-  const showStickyCart = profile !== null && (tab === "browse" || tab === "chat");
   const browseKey = profile
     ? `${profile.updatedAt}-${profile.city ?? ""}-${profile.diet ?? ""}-${profile.defaultBudgetInr ?? ""}-${profile.allergens.join(",")}`
     : "none";
+  const cartCount = cart?.totalUnits ?? 0;
 
   return (
-    <div className="min-h-dvh bg-ivory text-ink">
-      <header className="border-b border-line bg-ivory">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <SproutMark className="h-9 w-9" />
-            <div>
-              <p className="text-base font-black leading-none tracking-tight">Twiggy Genie</p>
-              <p className="mt-1 text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
-                Food, sorted
+    <div className="min-h-dvh bg-canvas text-ink">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[100] focus:rounded-xl focus:bg-action focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-action"
+      >
+        Skip to content
+      </a>
+
+      <header className="sticky top-0 z-40 border-b border-line bg-canvas/92 backdrop-blur-md">
+        <div className="mx-auto flex h-[68px] max-w-[1320px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          {profile && tab === "chat" ? (
+            <button type="button" aria-label="Back to Browse" onClick={() => setTab("browse")}
+              className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-ink md:hidden">
+              <ChevronLeftIcon /> Browse
+            </button>
+          ) : null}
+          <div className={`min-w-0 items-center gap-2.5 ${profile && tab === "chat" ? "hidden md:flex" : "flex"}`}>
+            <BowlMark className="h-9 w-9 shrink-0" />
+            <div className="min-w-0 leading-none">
+              <p className="whitespace-nowrap font-display text-[17px] font-semibold tracking-tight text-ink sm:text-[19px]">
+                Twiggy<span className={signedIn ? "max-[380px]:sr-only" : ""}> Genie</span>
+              </p>
+              <p className="mt-1 hidden text-[10px] font-semibold uppercase tracking-[0.16em] text-secondary sm:block">
+                Food that fits you
               </p>
             </div>
           </div>
 
-          {signedIn ? (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {profile ? (
-                <p className="hidden text-xs text-muted sm:block">
-                  Location:{" "}
-                  <span className="font-semibold text-ink">
-                    {profile.city ?? "Not set"}
-                  </span>
-                </p>
-              ) : null}
-              {profile ? (
-                <button
-                  type="button"
-                  onClick={scrollToCart}
-                  aria-label={`Cart, ${cart?.totalUnits ?? 0} ${cart?.totalUnits === 1 ? "item" : "items"}`}
-                  className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-line bg-paper px-3 py-2 text-sm font-semibold text-ink hover:bg-white lg:hidden"
-                >
-                  <CartIcon className="h-4 w-4" />
-                  {cart?.totalUnits ?? 0}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="min-h-10 rounded-xl border border-line bg-paper px-3.5 py-2 text-sm font-semibold text-ink hover:bg-white"
-              >
-                Sign out
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-        {profile ? (
-          <nav aria-label="Main" className="mx-auto max-w-6xl px-4 pb-3 sm:px-6">
-            <div className="grid grid-cols-4 gap-1 rounded-xl border border-line bg-paper p-1 sm:inline-flex">
+          {signedIn && profile ? (
+            <nav aria-label="Main" className="hidden items-center gap-0.5 rounded-full border border-line bg-surface p-1 md:flex">
               {TABS.map((item) => {
                 const active = tab === item.id;
                 return (
@@ -381,19 +397,57 @@ export function App() {
                     type="button"
                     aria-current={active ? "page" : undefined}
                     onClick={() => setTab(item.id)}
-                    className={`min-h-10 rounded-lg px-3 py-2 text-sm font-semibold transition-colors sm:px-5 ${
+                    className={`pressable inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors lg:px-4 ${
                       active
-                        ? "bg-ink text-ivory"
-                        : "text-muted hover:bg-ivory hover:text-ink"
+                        ? "bg-ink text-canvas shadow-card"
+                        : "text-secondary hover:bg-canvas-deep hover:text-ink"
                     }`}
                   >
                     {item.label}
                   </button>
                 );
               })}
-            </div>
-          </nav>
-        ) : null}
+            </nav>
+          ) : null}
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {signedIn && profile ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTab("profile")}
+                  className="pressable hidden min-h-11 items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-secondary hover:bg-canvas-deep hover:text-ink xl:inline-flex"
+                  aria-label={`City: ${profile.city ?? "not set"}. Open profile`}
+                >
+                  <MapPinIcon className="h-4 w-4 text-success" />
+                  <span className="max-w-24 truncate font-semibold text-ink">
+                    {profile.city ?? "Set city"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={scrollToCart}
+                  aria-label={`Cart, ${cartCount} ${cartCount === 1 ? "item" : "items"}. Open cart`}
+                  className="pressable relative inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-sm font-semibold text-ink hover:border-line-strong hover:bg-raised lg:hidden"
+                >
+                  <CartIcon className="h-5 w-5" />
+                  <span key={cartCount} className="tnum animate-pulse-once inline-block">
+                    {cartCount}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  aria-label="Sign out"
+                  className="pressable inline-flex min-h-11 items-center rounded-xl px-2 text-xs font-semibold text-secondary hover:bg-canvas-deep hover:text-ink sm:px-3 sm:text-sm"
+                >
+                  Sign out
+                </button>
+              </>
+            ) : null}
+            <AppearanceMenu compact={!signedIn} />
+          </div>
+        </div>
       </header>
 
       <div aria-live="polite" aria-atomic="true" className="sr-only">
@@ -401,124 +455,124 @@ export function App() {
       </div>
 
       {banner ? (
-        <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
-          <div
-            role={banner.tone === "error" ? "alert" : "status"}
-            className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-              banner.tone === "error"
-                ? "border-red-200 bg-red-50 text-red-900"
-                : "border-leaf/30 bg-leaf/10 text-leaf-dark"
-            }`}
-          >
+        <div className="mx-auto max-w-[1320px] px-4 pt-4 sm:px-6 lg:px-8">
+          <StatusNotice tone={banner.tone === "error" ? "error" : "info"} className="flex items-start justify-between gap-3">
             <p className="font-semibold">{banner.text}</p>
             <button
               type="button"
               aria-label="Dismiss message"
               onClick={() => setBanner(null)}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-white/70"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg hover:bg-surface/60"
             >
               <CloseIcon />
             </button>
-          </div>
+          </StatusNotice>
         </div>
       ) : null}
 
       {session.status === "loading" ? (
-        <main className="mx-auto grid min-h-[60dvh] max-w-6xl place-items-center px-4 py-10">
-          <p role="status" className="text-sm text-muted">
-            Checking your session…
-          </p>
+        <main id="main-content" className="mx-auto flex min-h-[calc(100dvh-68px)] max-w-[1200px] flex-col items-center justify-center gap-5 px-4 py-10">
+          <BowlMark className="h-12 w-12 animate-pulse" />
+          <div className="w-full max-w-sm space-y-2 text-center">
+            <p role="status" className="text-sm font-medium text-secondary">
+              Checking your session…
+            </p>
+            <div className="mx-auto flex justify-center gap-1.5">
+              <Skeleton className="h-2 w-16 rounded-full" />
+              <Skeleton className="h-2 w-10 rounded-full" />
+              <Skeleton className="h-2 w-20 rounded-full" />
+            </div>
+          </div>
         </main>
       ) : null}
 
       {session.status === "unavailable" ? (
-        <main className="mx-auto grid min-h-[60dvh] max-w-6xl place-items-center px-4 py-10">
-          <div className="w-full max-w-md rounded-2xl border border-line bg-paper p-6 shadow-sm">
-            <h1 className="text-xl font-bold tracking-tight">We could not load your account</h1>
-            <p role="alert" className="mt-2 text-sm leading-relaxed text-muted">
+        <main id="main-content" className="mx-auto grid min-h-[calc(100dvh-68px)] max-w-[1200px] place-items-center px-4 py-10">
+          <div className="w-full max-w-md rounded-[24px] border border-line bg-surface p-6 shadow-float">
+            <h1 className="font-display text-2xl font-semibold tracking-tight">
+              We could not load your account
+            </h1>
+            <p role="alert" className="mt-2 text-sm leading-relaxed text-secondary">
               {session.error.message}
             </p>
-            <button
-              type="button"
+            <Button
+              className="mt-4"
               onClick={() => {
                 setSession({ status: "loading" });
                 void recoverSession();
               }}
-              className="mt-4 inline-flex min-h-11 items-center justify-center rounded-xl bg-carrot px-5 py-2.5 text-sm font-semibold text-white hover:bg-carrot-dark"
             >
               Try again
-            </button>
+            </Button>
           </div>
         </main>
       ) : null}
 
       {session.status === "signed_out" ? (
-        <main className="mx-auto grid max-w-6xl gap-8 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:items-center lg:gap-12 lg:py-16">
-          <div>
-            <SproutMark className="h-12 w-12" />
-            <p className="mt-5 text-xs font-bold uppercase tracking-[0.14em] text-leaf">
-              Twiggy Genie
-            </p>
-            <h1 className="mt-2 text-4xl font-black tracking-tight sm:text-5xl">
-              Food that fits you.
-            </h1>
-            <p className="mt-4 max-w-lg text-base leading-relaxed text-muted">
-              Tell Twiggy your diet, allergies and budget once. Browse real menus or ask Genie
-              for ideas in English or Hinglish. Check every total before you approve.
-            </p>
-            <ul className="mt-6 space-y-3 text-sm">
-              <li className="flex items-start gap-2.5">
-                <span aria-hidden="true" className="mt-0.5 text-leaf">
-                  ●
-                </span>
-                <span>Safety checks use your diet and declared allergens, including peanut and tree nut.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span aria-hidden="true" className="mt-0.5 text-leaf">
-                  ●
-                </span>
-                <span>Cart edits from Browse, the cart panel and chat stay in sync.</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <span aria-hidden="true" className="mt-0.5 text-leaf">
-                  ●
-                </span>
-                <span>No order is placed without your clear approval. High-value orders confirm twice.</span>
-              </li>
-            </ul>
-            <p className="mt-6 rounded-xl border border-line bg-paper px-4 py-3 text-xs leading-relaxed text-muted">
-              Demo notice: deliveries are simulated and no real payment is taken. There is no demo
-              login; create an account with your email.
-            </p>
-          </div>
-          <div>
-            {sessionNotice ? (
-              <p
-                role="alert"
-                className="mb-4 rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"
-              >
-                {sessionNotice}
-              </p>
-            ) : null}
-            <AuthPanel
-              onAuthenticated={async () => {
-                await recoverSession("Signed in.");
-              }}
-            />
+        <main
+          id="main-content"
+          className="mx-auto max-w-[1200px] px-4 pb-12 pt-4 sm:px-6 lg:px-8 lg:pb-16 lg:pt-6"
+        >
+          <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1.12fr)_minmax(360px,0.88fr)] lg:gap-12">
+            <section aria-labelledby="signed-out-heading" className="min-w-0">
+              <BowlArt
+                className="mx-auto w-full max-w-[560px] lg:mx-0"
+                label="Twiggy Genie serving bowl"
+              />
+              <div className="mt-1 sm:mt-2 lg:mt-3">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-success">
+                  Twiggy Genie · Food, sorted
+                </p>
+                <h1
+                  id="signed-out-heading"
+                  className="mt-2 font-display text-[40px] font-semibold leading-[1.02] tracking-[-0.02em] text-ink sm:text-[52px] lg:text-[64px]"
+                >
+                  What are you
+                  <br className="hidden sm:block" /> craving?
+                </h1>
+                <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-secondary sm:text-base">
+                  Tell Genie your diet, allergies and budget. It finds food that fits you from real menus, checks every total and asks before placing an order.
+                </p>
+                <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-secondary">
+                  <li className="flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
+                    Vegetarian, Jain, egg or non-veg
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-action" />
+                    Peanut and tree nut kept separate
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
+                    Clear approval before every order
+                  </li>
+                </ul>
+              </div>
+            </section>
+
+            <div className="min-w-0 lg:max-w-[420px] lg:justify-self-end">
+              {sessionNotice ? (
+                <div className="mb-4">
+                  <StatusNotice tone="warning">{sessionNotice}</StatusNotice>
+                </div>
+              ) : null}
+              <AuthPanel
+                onAuthenticated={async () => {
+                  await recoverSession("Signed in.");
+                }}
+              />
+            </div>
           </div>
         </main>
       ) : null}
 
       {signedIn && !profile ? (
-        <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        <main id="main-content" className="mx-auto w-full max-w-[1320px] px-4 pb-12 py-6 sm:px-6 lg:px-8 lg:py-8">
           <h1 className="sr-only">Finish your Twiggy Genie profile</h1>
           {sessionNotice ? (
-            <p
-              role="alert"
-              className="mx-auto mb-4 max-w-2xl rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950"
-            >
-              {sessionNotice}
-            </p>
+            <div className="mx-auto mb-4 max-w-3xl">
+              <StatusNotice tone="warning">{sessionNotice}</StatusNotice>
+            </div>
           ) : null}
           <ProfilePanel
             profile={null}
@@ -530,9 +584,19 @@ export function App() {
       ) : null}
 
       {profile ? (
-        <main className="mx-auto w-full max-w-6xl px-4 pb-24 pt-5 sm:px-6 lg:pb-10">
-          <h1 className="sr-only">Twiggy Genie food ordering</h1>
-          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <main
+          id="main-content"
+          className={`mx-auto w-full max-w-[1320px] px-4 pt-5 sm:px-6 lg:px-8 lg:pb-12 ${
+            tab === "chat" ? "pb-10" : "pb-36 md:pb-12"
+          }`}
+        >
+          <h1 className="sr-only">{`Twiggy Genie ${TABS.find((item) => item.id === tab)?.label ?? ""}`}</h1>
+          {sessionNotice ? (
+            <div className="mb-4">
+              <StatusNotice tone="warning">{sessionNotice}</StatusNotice>
+            </div>
+          ) : null}
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
             <div className="min-w-0">
               <div className={tab === "browse" ? "" : "hidden"}>
                 <BrowsePanel
@@ -543,16 +607,19 @@ export function App() {
                   onAddDish={addDish}
                   onEditProfile={() => setTab("profile")}
                   onSessionExpired={handleSessionExpired}
+                  onAskGenie={openGenieWithDraft}
                 />
               </div>
               <div className={tab === "chat" ? "" : "hidden"}>
                 <ChatPanel
+                  active={tab === "chat" && !cartOpen}
                   profile={profile}
                   orderUpdates={orderUpdates}
                   onCartChanged={refreshCart}
                   onOrderChanged={handleOrderChanged}
                   onSessionExpired={handleSessionExpired}
                   onAnnounce={announce}
+                  draftRequest={chatDraftRequest}
                 />
               </div>
               <div className={tab === "orders" ? "" : "hidden"}>
@@ -574,10 +641,10 @@ export function App() {
               </div>
             </div>
 
-            <div ref={cartSectionRef} className="min-w-0 scroll-mt-4">
+            <div ref={cartSectionRef} className="hidden min-w-0 scroll-mt-24 lg:block">
               <aside
                 aria-label="Cart"
-                className="rounded-2xl border border-line bg-paper p-4 shadow-sm lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
+                className="sticky top-[84px] max-h-[calc(100dvh-100px)] overflow-y-auto overscroll-contain rounded-[24px] border border-line bg-surface p-4 shadow-card"
               >
                 <CartPanel
                   cart={cart}
@@ -597,67 +664,128 @@ export function App() {
         </main>
       ) : null}
 
-      {showStickyCart ? (
-        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-paper px-4 py-2.5 shadow-[0_-4px_16px_rgba(32,57,43,0.1)] lg:hidden">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-            <p className="min-w-0 text-sm text-ink">
-              <span className="font-bold">
-                {cart?.totalUnits ?? 0} {cart?.totalUnits === 1 ? "item" : "items"}
-              </span>
-              {cart && cart.totalUnits > 0 ? (
-                <span> · {formatInr(cart.totalInr)}</span>
-              ) : (
-                <span className="text-muted"> · Cart is empty</span>
-              )}
-            </p>
-            <button
-              type="button"
-              onClick={scrollToCart}
-              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-carrot px-4 py-2.5 text-sm font-semibold text-white hover:bg-carrot-dark"
-            >
+      {/* Cart sheet for tablet and phone */}
+      {profile ? (
+        <Sheet
+          open={cartOpen}
+          onClose={() => setCartOpen(false)}
+          title="Cart"
+          side="right"
+        >
+          <CartPanel
+            cart={cart}
+            loading={cartLoading}
+            error={cartError}
+            busy={cartBusy}
+            message={cartMessage}
+            onRetry={() => void refreshCart()}
+            onMutate={runCartMutation}
+            onOrderPlaced={handleOrderPlaced}
+            onSessionExpired={handleSessionExpired}
+            onViewOrders={() => {
+              setCartOpen(false);
+              setTab("orders");
+            }}
+          />
+        </Sheet>
+      ) : null}
+
+      {/* Compact cart bar above bottom navigation on phones */}
+      {profile && tab === "browse" && cart && cart.totalUnits > 0 ? (
+        <div className="safe-bottom fixed inset-x-0 bottom-[64px] z-30 px-3 pb-2 md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setCartMessage(null);
+              setCartOpen(true);
+            }}
+            className="pressable mx-auto flex min-h-12 w-full max-w-xl items-center justify-between gap-3 rounded-2xl bg-ink px-4 py-2.5 text-canvas shadow-float"
+          >
+            <span className="tnum text-sm font-semibold">
+              {cart.totalUnits} {cart.totalUnits === 1 ? "item" : "items"} · {formatInr(cart.totalInr)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
               <CartIcon className="h-4 w-4" />
               View cart
-            </button>
-          </div>
+            </span>
+          </button>
         </div>
       ) : null}
 
+      {/* Phone bottom navigation. Hidden on chat so the composer stays above the keyboard. */}
+      {profile && tab !== "chat" ? (
+        <nav
+          aria-label="Main"
+          className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/96 backdrop-blur-md md:hidden"
+        >
+          <div className="mx-auto grid h-16 max-w-lg grid-cols-4">
+            {TABS.map((item) => {
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setTab(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
+                    active ? "text-ink" : "text-secondary"
+                  }`}
+                >
+                  <span
+                    className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                      active ? "bg-leaf-soft text-success" : ""
+                    }`}
+                  >
+                    {tabIcon(item.id, "h-[18px] w-[18px]")}
+                  </span>
+                  {item.label}
+                  {active ? (
+                    <span aria-hidden="true" className="absolute top-0 h-0.5 w-8 rounded-full bg-success" />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      ) : null}
+
       {pendingSwap ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
+          <div
+            aria-hidden="true"
+            className="animate-fade absolute inset-0 bg-scrim backdrop-blur-[2px]"
+            onClick={() => setPendingSwap(null)}
+          />
           <div
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="swap-title"
             aria-describedby="swap-description"
-            className="w-full max-w-md rounded-2xl border border-line bg-paper p-5 shadow-xl"
+            className="animate-sheet-up relative z-10 w-full max-w-md rounded-[24px] border border-line bg-surface p-5 shadow-sheet"
           >
-            <h2 id="swap-title" className="text-lg font-bold tracking-tight">
+            <h2 id="swap-title" className="font-display text-xl font-semibold tracking-tight">
               Replace your cart?
             </h2>
-            <p id="swap-description" className="mt-2 text-sm leading-relaxed text-muted">
+            <p id="swap-description" className="mt-2 text-sm leading-relaxed text-secondary">
               Your cart has items from {pendingSwap.currentName}. Adding this dish from{" "}
               {pendingSwap.newName} will replace them.
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                autoFocus
-                onClick={() => void confirmSwap()}
-                className="min-h-11 rounded-xl bg-carrot px-4 py-2.5 text-sm font-semibold text-white hover:bg-carrot-dark"
-              >
+              <Button autoFocus onClick={() => void confirmSwap()}>
                 Replace cart
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingSwap(null)}
-                className="min-h-11 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink hover:bg-ivory"
-              >
+              </Button>
+              <Button variant="secondary" onClick={() => setPendingSwap(null)}>
                 Keep current cart
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       ) : null}
+
+      {/* Keep the current city/diet visible in the screen reader title context. */}
+      <span className="sr-only" aria-live="polite">
+        {profile ? `Signed in. City ${profile.city ?? "not set"}. Diet ${dietLabel(profile.diet)}.` : ""}
+      </span>
     </div>
   );
 }

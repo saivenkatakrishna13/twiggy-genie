@@ -165,7 +165,12 @@ describe("ProfilePanel", () => {
     expect(markup).toContain("Twiggy will not pick one for you.");
     expect(markup).toContain("Peanut and tree nut are separate allergens");
     expect(markup).toContain('name="diet"');
-    expect(markup).toMatch(/<option value=""[^>]*>Not set<\/option>/);
+    expect(markup).toContain('type="radio"');
+    const notSetRadio = markup.match(/<input[^>]*type="radio"[^>]*value=""[^>]*>/)?.[0] ?? "";
+    const vegRadio = markup.match(/<input[^>]*type="radio"[^>]*value="veg"[^>]*>/)?.[0] ?? "";
+    expect(notSetRadio).toContain("checked");
+    expect(vegRadio).not.toContain("checked");
+    expect(markup).not.toContain('<option value=""');
     expect(markup).toContain('value="peanut"');
     expect(markup).toContain('value="tree_nut"');
     expect(markup).toContain('list="twiggy-cities"');
@@ -181,7 +186,10 @@ describe("ProfilePanel", () => {
     expect(markup).toContain('value="Bengaluru"');
     expect(markup).toContain(">12 MG Road</textarea>");
     expect(markup).toContain('value="300"');
-    expect(markup).toMatch(/value="veg"[^>]*selected/);
+    const storedVegRadio = markup.match(/<input[^>]*type="radio"[^>]*value="veg"[^>]*>/)?.[0] ?? "";
+    const storedNotSetRadio = markup.match(/<input[^>]*type="radio"[^>]*value=""[^>]*>/)?.[0] ?? "";
+    expect(storedVegRadio).toContain("checked");
+    expect(storedNotSetRadio).not.toContain("checked");
     const peanutInput = markup.match(/<input[^>]*value="peanut"[^>]*>/)?.[0] ?? "";
     const treeNutInput = markup.match(/<input[^>]*value="tree_nut"[^>]*>/)?.[0] ?? "";
     expect(peanutInput).toContain("checked");
@@ -224,6 +232,29 @@ describe("ChatPanel", () => {
     expect(markup).toContain("Preparing");
     expect(markup).toContain("simulated delivery");
   });
+
+  it("shows the empty state with editable starters and three prompts", () => {
+    const markup = renderToStaticMarkup(
+      <ChatPanel
+        profile={profile}
+        orderUpdates={[]}
+        onCartChanged={asyncNoop}
+        onOrderChanged={noop}
+        onSessionExpired={noop}
+        onAnnounce={noop}
+      />,
+    );
+    expect(markup).toContain("What should we find?");
+    expect(markup).toContain("Starters only fill the message box. Nothing is sent until you press Send.");
+    expect(markup).toContain("Something quick without peanut");
+    const starterMatches = markup.match(/Edit in box/g) ?? [];
+    expect(starterMatches).toHaveLength(3);
+    // The composer must stay enabled for editing.
+    const composer = markup.match(/<textarea[^>]*id="chat-composer"[^>]*>/)?.[0] ?? "";
+    expect(composer).not.toContain("disabled");
+    expect(markup).toContain('for="chat-composer"');
+    expect(markup).toContain(">Message Twiggy Genie</label>");
+  });
 });
 
 describe("ChatMessageCard", () => {
@@ -255,6 +286,54 @@ describe("ChatMessageCard", () => {
     expect(markup).toContain("(estimate)");
     expect(markup).not.toContain('{"');
     expect(markup).not.toContain("confirmationId");
+  });
+
+  it("offers read aloud only for completed replies and shows the active state", () => {
+    const base = { ...assistantMessage, preview: null, approval: null, orders: [], tools: [] };
+    const withControl = renderToStaticMarkup(
+      <ChatMessageCard
+        message={base}
+        pendingApprovalActive={false}
+        approvalDisabled={false}
+        canRetry={false}
+        onApprove={noop}
+        onDecline={noop}
+        onRetry={noop}
+        canReadAloud
+        onReadAloud={noop}
+      />,
+    );
+    expect(withControl).toContain("Read aloud");
+    const withoutControl = renderToStaticMarkup(
+      <ChatMessageCard
+        message={base}
+        pendingApprovalActive={false}
+        approvalDisabled={false}
+        canRetry={false}
+        onApprove={noop}
+        onDecline={noop}
+        onRetry={noop}
+        canReadAloud={false}
+        onReadAloud={noop}
+      />,
+    );
+    expect(withoutControl).not.toContain("Read aloud");
+    const active = renderToStaticMarkup(
+      <ChatMessageCard
+        message={base}
+        pendingApprovalActive={false}
+        approvalDisabled={false}
+        canRetry={false}
+        onApprove={noop}
+        onDecline={noop}
+        onRetry={noop}
+        canReadAloud
+        onReadAloud={noop}
+        readAloudActive
+      />,
+    );
+    expect(active).toContain('aria-pressed="true"');
+    expect(active).toContain("Stop reading");
   });
 
   it("hides approval buttons when the approval is no longer active", () => {
@@ -399,6 +478,8 @@ describe("orders components", () => {
     expect(markup).toContain("Now");
     expect(markup).toContain("(estimate)");
     expect(markup).not.toContain("This order was cancelled");
+    expect(markup).toContain('data-progress="3"');
+    expect(markup).toContain('style="left:calc(1rem + 0.75 * (100% - 2rem))"');
   });
 
   it("renders the cancelled state on the timeline", () => {
@@ -413,6 +494,7 @@ describe("orders components", () => {
     );
     expect(markup).toContain("This order was cancelled");
     expect(markup).not.toContain("Now");
+    expect(markup).not.toContain("data-progress");
   });
 
   it("renders orders with simulated delivery and polling disclosure", () => {
