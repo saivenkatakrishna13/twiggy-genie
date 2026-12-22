@@ -60,6 +60,7 @@ describe("display formatting", () => {
 
   it("uses readable tool labels and falls back safely", () => {
     expect(toolLabel("view_cart")).toBe("Checking your cart");
+    expect(toolLabel("get_menu")).toBe("Reading the menu");
     expect(toolLabel("preview_order")).toBe("Preparing your order preview");
     expect(toolLabel("new_tool")).toBe("New tool");
   });

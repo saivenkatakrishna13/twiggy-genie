@@ -154,7 +154,7 @@ export function statusRank(status: OrderStatus): number {
 
 const TOOL_LABELS: Record<string, string> = {
   search_restaurants: "Searching restaurants",
-  get_restaurant_menu: "Reading the menu",
+  get_menu: "Reading the menu",
   view_cart: "Checking your cart",
   add_to_cart: "Adding to cart",
   set_cart_quantity: "Changing a quantity",
