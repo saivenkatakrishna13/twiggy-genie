@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.100",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.1",
     "ai": "^7.1.16",
