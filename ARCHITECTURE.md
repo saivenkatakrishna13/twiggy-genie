@@ -46,7 +46,7 @@ Key properties: the browser and the model never receive privileged keys or confi
 | `20261224000000_create_orders.sql` | `order_confirmations`, `orders`, `order_items`, placement/tracking/cancel RPCs | Orders/items select-own only; confirmations store SHA-256 token hashes and have no table grants; all writes through RPCs |
 | `20261225000000_create_chat.sql` | `chat_conversations`, `chat_messages`, `chat_pending_actions`, chat RPCs | Conversations/messages owner-readable only with no direct writes; pending actions have no client grants; confirmation ids live only in protected pending state |
 
-Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks.
+Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks. `supabase/verification/verify_schema.sql` is a single read-only query that reports missing tables, columns, indexes, functions, triggers, policies, foreign keys and permissions. The catalogue migration restricts the two shared validators to authenticated users for profile writes.
 
 ## Per-user isolation
 
@@ -125,7 +125,11 @@ npm run catalogue:verify      # PGlite: migrations, import twice, counts, RLS, c
 npm run eval:validate         # validate all 40 official intents offline (no network)
 npm run eval:smoke            # 9 SIMULATED fixtures; not a live model score
 npm run security:scan         # filenames only on a match; never reads .env* files
+npm run test:integration      # 20 scenarios through real handlers/services with simulated external boundaries
+npm run env:check             # variable names/formats only, never prints values
 git diff --check
 ```
+
+`npm run catalogue:import -- --dry-run` validates the dataset and prints the plan without a database connection. A controlled import rejects existing catalogue IDs that are not in the dataset before any write, upserts inside one transaction, reads every stored row back and compares every field, and rolls back on any mismatch. `npm run catalogue:verify:hosted` performs the same comparison read-only against `SUPABASE_DB_URL`. See `docs/HOSTED-INTEGRATION.md` for the ordered hosted steps and recovery notes.
 
 Focused suites: `npx vitest run src/lib/eval src/lib/security src/lib/voice src/lib/web src/app/api/chat/route.test.ts src/app/api/voice/transcribe/route.test.ts src/components/components.test.tsx`. Test boundaries simulate external services only: fake Supabase Auth/PostgREST HTTP, loopback real `/mcp` handler, scripted Groq SSE, mocked media/recorder/speech boundaries, in-memory PGlite and built-in simulated eval fixtures. Real credentials are never needed for tests. Visual QA used headless Chrome with isolated request mocks only at the browser boundary; no production mocks exist in the app. See `docs/RELEASE-CHECKLIST.md` for hosted verification steps and `docs/WALKTHROUGH.md` for a 20-minute interview outline.

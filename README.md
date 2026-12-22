@@ -26,7 +26,7 @@ The repository has five versioned migrations. Apply them in this order:
 4. `supabase/migrations/20261224000000_create_orders.sql` — confirmations, orders, order items and placement/cancel RPCs (Task 05).
 5. `supabase/migrations/20261225000000_create_chat.sql` — chat conversations, messages, pending actions and chat RPCs (Task 07).
 
-Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks. The sections below describe each migration.
+Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks; migration 2 now restricts the two shared validators to authenticated users for profile writes. See [docs/HOSTED-INTEGRATION.md](docs/HOSTED-INTEGRATION.md) for the ordered hosted steps, read-only schema verification and environment checks. The sections below describe each migration.
 
 For a disposable local Supabase stack, install the Supabase CLI and Docker. Run `supabase init` once if the project has no `supabase/config.toml`. The reset below recreates the local database and applies migrations.
 
@@ -203,11 +203,17 @@ npm run catalogue:validate
 # Explicit import into a chosen database. Set the server-side variable first.
 SUPABASE_DB_URL="postgresql://user:pass@host:5432/postgres" npm run catalogue:import
 
-# Full local PGlite verification: both migrations, import twice, counts, constraints, RLS
+# Preview the import without a database connection or any change
+npm run catalogue:import -- --dry-run
+
+# Read-only hosted verification against the official dataset
+SUPABASE_DB_URL="postgresql://user:pass@host:5432/postgres" npm run catalogue:verify:hosted
+
+# Full local PGlite verification: all five migrations, schema SQL, import twice, counts, constraints, RLS
 npm run catalogue:verify
 ```
 
-`SUPABASE_DB_URL` is documented in `.env.example` and is never read by the web app or committed. The import validates the full input before any write, then runs one transaction with batched parameterized upserts (`on conflict (id) do update`). A second import updates rows by ID without duplicates. Any failure rolls back and reports an error with no partial catalogue. `npm run catalogue:verify` uses a disposable in-memory PostgreSQL (PGlite), applies both migrations, imports the official data twice and checks counts (120 restaurants, 6 cities × 20, 3,000 dishes, 25 per restaurant, 111 open, 9 closed, 430 spice-zero), constraints, least-privilege reads, rejected writes and D0001 belonging to R001. It fails clearly when the official files are missing. Regular tests use synthetic fixtures and skip the optional official-data test when that folder is absent.
+`SUPABASE_DB_URL` is documented in `.env.example` and is never read by the web app or committed. The import validates the full input before any write, then runs one transaction with batched parameterized upserts (`on conflict (id) do update`). A second import updates rows by ID without duplicates. Any failure rolls back and reports an error with no partial catalogue. The import now rejects existing catalogue IDs that are not in the dataset before any write, and verifies every stored field after the upserts inside the same transaction (rollback on mismatch). `npm run catalogue:verify` uses a disposable in-memory PostgreSQL (PGlite), applies all five migrations, runs `supabase/verification/verify_schema.sql`, imports the official data twice and checks counts (120 restaurants, 6 cities × 20, 3,000 dishes, 25 per restaurant, 111 open, 9 closed, 430 spice-zero), constraints, least-privilege reads, rejected writes and D0001 belonging to R001. It fails clearly when the official files are missing. Regular tests use synthetic fixtures and skip the optional official-data test when that folder is absent.
 
 ### Read endpoints
 
@@ -567,9 +573,19 @@ See `docs/RELEASE-CHECKLIST.md` for Codex deployment steps and `docs/WALKTHROUGH
 - [x] Web UI, live cart and tracking (local implementation; simulated-response Chrome navigation checks; real browser walkthrough pending)
 - [x] Local Task 10 redesign: Saffron/Midnight themes, lazy 3D bowl with static SVG fallback, dish art, responsive flows, cart sheet and bottom navigation, voice input endpoint and opt-in read-aloud (local tests and isolated-mock browser checks; live provider and real-device checks pending)
 - [x] Local evaluation runner, official intent validation, simulated fixture checks, secret scan and release docs (live 25+ evaluation pending)
+- [x] Task 11 hosted readiness: read-only schema verification SQL, catalogue import safety, 20-scenario integration suite, env check and hosted integration guide (hosted migrations/import and live checks pending)
+- [ ] Task 11 hosted-only checks: apply migrations 2–5, import catalogue, run `catalogue:verify:hosted`, hosted auth/MCP/chat/voice/browser checks
 - [ ] Live 25+ evaluations, hosted checks, deployment and submission checks
 
-See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
+See [architecture](ARCHITECTURE.md) and [hosted integration guide](docs/HOSTED-INTEGRATION.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
+
+## Hosted readiness commands (Task 11)
+
+- `npm run test:integration`: 20 end-to-end scenarios through real route handlers, services, loopback MCP and chat orchestration with simulated external boundaries only.
+- `npm run env:check` (optionally `-- --mode <feature>`): validates variable names and formats without printing values and reads only the shell environment.
+- `npm run catalogue:validate`, `npm run catalogue:import -- --dry-run`, `npm run catalogue:import`, `npm run catalogue:verify:hosted`, `npm run catalogue:verify`: dataset validation, dry run, controlled import, read-only hosted verification and full PGlite check.
+- `supabase/verification/verify_schema.sql`: one read-only query that reports missing tables, columns, indexes, functions, triggers, policies, foreign keys and permissions.
+- `npm run security:scan`: filename-only secret scan; never reads `.env*` files.
 
 ## AI usage log
 
@@ -590,3 +606,4 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Codex checked the offline runner and added guards against missing, mismatched or duplicate resume records.
 - Freebuff implemented Task 10: semantic Saffron/Midnight themes with pre-paint preference, self-hosted fonts, original icons, dish art and lazy Three.js bowl with SVG fallback, responsive app shell with cart Sheet and phone navigation, rebuilt Browse/Genie/Cart/Orders/Profile/Auth flows, opt-in voice input with a bounded same-origin transcription route and read-aloud, extended tests and documentation. No live provider, hosted or deployment actions were taken.
 - Codex restored mobile navigation, fixed overlapping bowl art, connected native MediaRecorder and final audio delivery, restricted transcription to cookie sessions and tested draft review with synthetic audio and a simulated transcript.
+- Freebuff implemented Task 11 local hosted readiness: read-only schema verification SQL with PGlite tests, tighter catalogue import (preflight rejection of unexpected rows, post-upsert field read-back, rollback on mismatch) plus dry-run and read-only hosted verify commands, environment validator and `env:check`, legal-only route fixes (profile 503 `auth_unavailable`, duplicate order poll pause), 20-scenario integration suite, and `docs/HOSTED-INTEGRATION.md`. No hosted database, live provider or deployment action was taken.
