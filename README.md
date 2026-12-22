@@ -422,6 +422,12 @@ npx vitest run src/app/api/chat/route.test.ts src/lib/chat/events.test.ts src/li
 
 Route tests use the real loopback `/mcp` route, a fake Supabase chat/commerce boundary and a scripted Groq SSE transport. They cover safe search, clarification, multi-turn edits, allergens, injection in retrieved text, unsolicited and ambiguous approval, yes after preview, no, price change, stale cart, above-₹2,000 second approval, concurrent duplicate messages, disconnect after placement, 429 recovery, cancellation, foreign conversation ids and malformed requests. PGlite tests the chat migration and RPC state transitions. Live Groq quality and real hosted checks remain pending.
 
+## Web app (Task 08)
+
+Run `npm run dev` and open the printed URL. Keep the same hostname throughout sign-in and checkout. Sign in, set your city and food preferences under Profile, then browse menus or ask Genie. Review the cart and any warnings before confirming. Orders shows the simulated delivery timeline and available cancellation actions.
+
+Browser smoke checks used simulated API responses at 360 and 1440 pixels wide. Before release, repeat with a controlled account, populated catalogue and real streaming responses, including the second approval for high-value orders.
+
 ## Progress
 
 - [x] Local Next.js foundation, public configuration validation and health route
@@ -435,7 +441,7 @@ Route tests use the real loopback `/mcp` route, a fake Supabase chat/commerce bo
 - [ ] Hosted catalogue import, commerce and isolation tests
 - [ ] Remote MCP and confirmation checks (all eight tools verified locally over loopback Streamable HTTP; hosted MCP and third-party clients remain)
 - [x] Local streaming Genie agent, server-side approvals and chat persistence (live model quality pending)
-- [ ] Web UI, live cart and tracking
+- [x] Web UI, live cart and tracking (local implementation)
 - [ ] 25+ evaluations, deployment and submission checks
 
 See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
@@ -453,3 +459,4 @@ See [architecture](ARCHITECTURE.md). For [catalogue work](docs/FREEBUFF-03.md), 
 - Codex reviewed Tasks 03–05, fixed budget ranking, menu availability, cart retries and confirmation handling, and added full-catalogue database checks.
 - Freebuff implemented Tasks 06–07: stateless remote MCP server, streaming Genie agent with MCP client, deterministic server-side approval state machine, chat migration and RPCs, event contract, scripted Groq and loopback MCP tests.
 - Codex restricted MCP client transport to HTTPS or local loopback and removed cart data from smoke-test logs.
+- Freebuff built the Task 08 interface and tests. Codex reviewed the UI, corrected local sign-in origins and menu availability labels, and checked responsive navigation.

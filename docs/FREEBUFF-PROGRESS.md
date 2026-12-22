@@ -13,7 +13,7 @@ Tasks 01–05 passed local review. Only the profiles migration has been verified
 | 05 Orders | LOCAL PASS | npm run check; 29 order tests; PGlite | None |
 | 06 MCP | LOCAL PASS | npm run check; 8 MCP protocol/schema tests; loopback SDK client | None |
 | 07 Genie | LOCAL PASS | npm run check; 38 focused chat tests (16 route, 20 events, 2 PGlite) | None |
-| 08 Web app | Pending | — | Read docs/FREEBUFF-08.md |
+| 08 Web app | LOCAL PASS | UI, API helpers and Chrome smoke checks | Verify hosted sign-in and checkout |
 | 09 Evals and release | Pending | — | Read docs/FREEBUFF-09.md |
 
 ## Per-task handoff
@@ -63,3 +63,9 @@ Status: LOCAL PASS.
 - Tests: `orders.db.test.ts` (PGlite, 13 with the official dataset), `service.test.ts` (9), `store.test.ts` (3), `src/app/api/orders/routes.test.ts` (4). Covers successful placement, ownership/role separation, missing/guessed/foreign/expired/replayed/superseded confirmations, cart edits and return, price/closure/profile/restriction/cap changes, zero items, ₹2,000 vs ₹2,001, duplicate first approval, rejected challenge, rollback via a simulated insert failure, repeated competing attempts, all status boundaries and cancellation conflicts.
 - Concurrency note: PGlite runs on one connection and serializes transactions, so parallel attempts were exercised as repeated invocations plus database unique constraints and `FOR UPDATE` row locks; true parallel load was not run locally. `npm run check` and `git diff --check` passed.
 - Next action: Task 06 MCP endpoint and interoperability tests.
+
+## Task 08 | Web app
+
+- Added responsive sign-in, browsing, Genie chat, cart, approvals, order tracking and profile editing.
+- Checked local sign-in origin validation with empty requests. Chrome navigation checks used simulated API responses at 360 and 1440 pixels wide.
+- Live authentication, populated cart checkout and hosted Genie still need end-to-end verification.
