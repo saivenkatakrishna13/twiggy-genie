@@ -1,7 +1,20 @@
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
-export const metadata = { title: "Twiggy Genie", description: "Food ordering with Genie" };
+export const metadata: Metadata = {
+  title: "Twiggy Genie — Food, sorted",
+  description:
+    "Find dishes that fit your diet, allergies and budget. Browse real menus or chat with Twiggy Genie.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#fff9ed",
+};
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return (
+    <html lang="en">
+      <body className="antialiased">{children}</body>
+    </html>
+  );
 }
