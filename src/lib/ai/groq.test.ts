@@ -4,11 +4,22 @@ import { groqChatSettings } from "./groq";
 
 vi.mock("server-only", () => ({}));
 
+const sleepState = vi.hoisted(() => ({ calls: [] as number[] }));
+vi.mock("node:timers/promises", () => ({
+  setTimeout: async (ms: number, _value?: unknown, options?: { signal?: AbortSignal }) => {
+    sleepState.calls.push(ms);
+    if (options?.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+  },
+}));
+
 const send = vi.fn<typeof fetch>();
 const request = () => ({ ...groqChatSettings, prompt: "List vegetarian options" });
 beforeEach(() => {
   vi.stubEnv("GROQ_API_KEY", "test-only");
   vi.stubEnv("GROQ_SERVICE_TIER", "");
+  sleepState.calls = [];
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubGlobal("fetch", send);
 });
@@ -65,6 +76,17 @@ it.each([[401, "0", 1], [429, "60", 1], [429, "0", 3], [498, "0", 3]])(
     expect(send).toHaveBeenCalledTimes(calls);
   },
 );
+
+it("waits for a Groq Retry-After within the 15 second capacity budget", async () => {
+  send.mockResolvedValueOnce(rejected(429, "12")).mockResolvedValueOnce(
+    Response.json({
+      choices: [{ index: 0, message: { role: "assistant", content: "Dal" }, finish_reason: "stop" }],
+    }),
+  );
+  expect((await generateText(request())).text).toBe("Dal");
+  expect(sleepState.calls).toEqual([12_000]);
+  expect(send).toHaveBeenCalledTimes(2);
+});
 
 it("stops waiting when the caller cancels", async () => {
   const controller = new AbortController();

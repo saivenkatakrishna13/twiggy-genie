@@ -3,7 +3,9 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createGroq, type GroqProviderSettings } from "@ai-sdk/groq";
 
 const MAX_RETRIES = 2;
-const MAX_TOTAL_WAIT_MS = 5000;
+// Groq's 8k TPM tier can ask for 10-12 s. This stays below the 25 s model-call
+// timeout and retries at most twice.
+const MAX_TOTAL_WAIT_MS = 15000;
 
 function retryDelayMs(response: Response, attempt: number) {
   const value = response.headers.get("retry-after")?.trim();
