@@ -168,6 +168,9 @@ export type SearchQueryInput = {
   minRating?: number;
   maxPriceInr?: number;
   maxEtaMinutes?: number;
+  minSpiceLevel?: number;
+  excludeAllergens?: string[];
+  vegetarianOnly?: boolean;
   page?: number;
   pageSize?: number;
 };
@@ -178,11 +181,16 @@ export type MenuQueryInput = {
   pageSize?: number;
 };
 
-function buildQuery(params: Record<string, string | number | undefined>): string {
+function buildQuery(params: Record<string, string | number | boolean | string[] | undefined>): string {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined) continue;
     if (typeof value === "string" && value.trim() === "") continue;
+    if (Array.isArray(value)) {
+      if (value.length === 0) continue;
+      search.set(key, value.join(","));
+      continue;
+    }
     search.set(key, String(value));
   }
   const query = search.toString();
@@ -196,6 +204,9 @@ export function searchRestaurants(query: SearchQueryInput = {}) {
     minRating: query.minRating,
     maxPriceInr: query.maxPriceInr,
     maxEtaMinutes: query.maxEtaMinutes,
+    minSpiceLevel: query.minSpiceLevel,
+    excludeAllergens: query.excludeAllergens,
+    vegetarianOnly: query.vegetarianOnly,
     page: query.page,
     pageSize: query.pageSize,
   });
