@@ -76,7 +76,16 @@ export function isSameOrigin(request: Request): boolean {
     return true;
   }
   try {
-    return new URL(origin).origin === new URL(request.url).origin;
+    const expected = new URL(request.url);
+    // Next.js normalizes loopback IPs to localhost. Recover only an exact
+    // loopback Host with the same port, never an arbitrary forwarded host.
+    if (expected.hostname === "localhost") {
+      const suffix = expected.port ? `:${expected.port}` : "";
+      for (const ip of ["127.0.0.1", "[::1]"]) {
+        if (request.headers.get("host") === ip + suffix) expected.hostname = ip;
+      }
+    }
+    return origin === expected.origin;
   } catch {
     return false;
   }

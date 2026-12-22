@@ -11,6 +11,19 @@ function requestWith(headers: Record<string, string>, body?: string): Request {
 }
 
 describe("isSameOrigin", () => {
+  it.each([
+    ["127.0.0.1:3000", "same-origin", true],
+    ["127.0.0.1:3001", "same-origin", false],
+    ["localhost:3000", "same-origin", false],
+    ["evil.example:3000", "same-origin", false],
+    ["127.0.0.1:3000", "cross-site", false],
+  ] as const)("checks loopback origin %s with %s", (host, site, allowed) => {
+    const request = new Request("http://localhost:3000/api/auth/login", {
+      headers: { host: "127.0.0.1:3000", origin: "http://" + host, "sec-fetch-site": site },
+    });
+    expect(isSameOrigin(request)).toBe(allowed);
+  });
+
   it("allows a matching origin", () => {
     expect(
       isSameOrigin(requestWith({ origin: "https://twiggy.example", "sec-fetch-site": "same-origin" })),
