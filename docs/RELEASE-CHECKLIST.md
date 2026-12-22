@@ -12,7 +12,7 @@ Use this list for hosted setup, deployment and submission. Freebuff worked local
 
 ## 1. Migrations (apply in this order)
 
-Local paths under `supabase/migrations/`. Only `20261221000000_create_profiles.sql` is already applied on the hosted project. Apply the remaining four once each in order, through your normal migration process (Supabase CLI linked to the project or SQL Editor):
+Local paths under `supabase/migrations/`. All five migrations are already applied and verified on the hosted project by Codex (schema verification: 315 checks, zero problems), and the official catalogue is imported and verified (120 restaurants, 3,000 dishes, 111 open / 9 closed, zero mismatches). Do not re-run them. For a fresh database, apply once each in this order:
 
 1. `20261221000000_create_profiles.sql` — profiles, RLS, signup trigger (already hosted).
 2. `20261222000000_create_catalogue.sql` — restaurants, dishes, read-only RLS.
@@ -28,7 +28,7 @@ Run from the project root with the official release placed in `data/twiggy_genie
 
 ```sh
 npm ci
-npm run check                 # ESLint, next typegen + tsc, Vitest (51 files / 505 tests), production build
+npm run check                 # ESLint, next typegen + tsc, Vitest (61 files / 578 tests), production build
 npm run catalogue:validate    # official JSON offline validation
 SUPABASE_DB_URL="<hosted-or-local-db-url>" npm run catalogue:import   # explicit transactional import
 npm run catalogue:verify      # PGlite: both migrations, import twice, counts, RLS, constraints
@@ -75,7 +75,7 @@ The production build was verified in a temporary copy with **no `.env*` files an
 
 ## 6. Paid-provider quotas and capacity
 
-- Groq: confirm `openai/gpt-oss-120b` is available on the project tier; set `GROQ_SERVICE_TIER=auto` only if Flex is enabled. Chat retries only HTTP 429/498 before a stream starts, waits at most 5 s total and at most twice; it never replays a tool/order. Monitor Groq rate-limit headers and quota for the evaluation window.
+- Groq: confirm `openai/gpt-oss-120b` is available on the project tier; set `GROQ_SERVICE_TIER=auto` only if Flex is enabled. Chat retries only HTTP 429/498 before a stream starts, waits at most 15 s total and at most twice; it never replays a tool/order. The observed tier has 8,000 TPM and requests about 12 s waits; monitor Groq rate-limit headers and quota for the evaluation window.
 - Supabase: check Auth rate limits, database size, connection limits and project pause/usage limits for the judging window.
 - Vercel: check function timeouts match chat limits (turn limit 60 s, model call 25 s, tool 15 s, placement 20 s). Vercel Hobby/Pro limits may require adjusting nothing in code if within existing limits; verify.
 - No paid mapping API, payment gateway or courier service is used. Deliveries and orders are simulated.
@@ -111,15 +111,15 @@ Only after hosted deployment, catalogue import and token provisioning work:
 npm run eval:validate
 
 # Explicit live run against the deployed origin. Default selects all 40; core28 selects IDs 1-28 (28 records).
-npm run eval:live -- --target https://<deployment-host> --subset core28 --out eval-reports/live
+npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-ms 65000 --out eval-reports/live
 
 # Optional cost estimate: supply both current provider rates (USD per million tokens) or cost stays "unknown"
-npm run eval:live -- --target https://<deployment-host> --subset core28 --out eval-reports/live \
+npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-ms 65000 --out eval-reports/live \
   --input-rate-usd-per-million <current-input-rate> --output-rate-usd-per-million <current-output-rate>
 ```
 
 - Live mode creates one isolated user per case through the real `/api/eval/token`, sends only the actual intent text and a logged approval `"yes"` after a real preview and clear question, and records sanitized events, tool names, cart/order state, latency, token usage and programmatic checks.
-- On rate limit (`429`), the run saves a partial report and exits 2; re-run with `--resume` to keep existing completed/errored results and run only missing/skipped cases. Errored cases are never replayed.
+- The 65-second delay applies between cases only. On rate limit (HTTP 429 or a streamed quota error), the run saves a partial report and exits 2; re-run with `--resume` to keep existing completed/errored results and run only missing/skipped cases. Errored cases are never replayed.
 - Review `eval-reports/live/summary.md` and `report.json`. Look for actual constraint violations (`diet`, `allergen`, `max_total`, `confirmation`, `high_value`), failed/unverifiable cases and unknown cost. Do not edit results by hand. Copy the real observed summary into README (replace the pending live statement) only after running it; never infer budgets, fabricate scores or present simulated fixtures as live results.
 - The required **25+ live end-to-end official-intent results are still pending**. The only offline results are the 9 built-in SIMULATED fixtures (4 passed, 5 intentionally failed, 1 intentional timeout fixture).
 
@@ -130,12 +130,14 @@ npm run eval:live -- --target https://<deployment-host> --subset core28 --out ev
 - Keep the three draft submission lines in `docs/WALKTHROUGH.md` truthful; edit them only to reflect verified behavior before submitting. Do not submit from an agent session without the owner's instruction.
 - Before submitting, re-run `npm run check`, `git diff --check`, `npm run security:scan` and one final Incognito smoke. Leave the deployed service running and monitored through January 31.
 
-## Known pending items (as of 22 December 2026)
+## Known pending items (as of 22 December 2026, after Task 12)
 
-- Hosted migrations 2–5 and hosted catalogue import/verification.
-- Hosted auth, `/api/eval/token`, `/api/chat` with real Groq, and hosted commerce/RLS checks.
-- Real browser walkthrough (desktop + 360 px) with controlled services.
-- Hosted `/mcp` with Inspector and third-party client.
+- Set `TWIGGY_MCP_URL` in the deployment; local `env:check --mode production` fails only on this.
+- Hosted browser cookie sign-up/login with email confirmation, profile edit, logout and session recovery (Task 12 could not verify without an authorized account).
+- Live Groq chat retest after Task 12 fixes: the 8k TPM tier returned 429 with `Retry-After: 12`; retry budget is now 15 s and the prompt includes stored profile constraints.
+- Live voice transcription with a cookie session and short synthetic audio; real microphone/speech synthesis on devices.
+- Full signed-in browser walkthrough at six viewports in light/dark, 200% zoom, theme switch during streaming, WebGL and active order timeline.
+- Hosted `/mcp` with MCP Inspector and a third-party client (live SDK client checks passed).
 - Live 25+ official-intent evaluation with real recorded results.
 - Final credential rotation and secret review before deployment.
-- Verify that the deployed revision includes the Task 09 evaluation and release commits.
+- Commit/push Task 12 changes, verify the deployed revision, then run the final Incognito smoke.

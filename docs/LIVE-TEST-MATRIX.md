@@ -1,0 +1,133 @@
+# Task 12 live test matrix
+
+Environment labels:
+
+- **LOCAL UNIT** — Vitest with mocks.
+- **LOCAL INTEGRATION** — real route handlers/services with simulated external boundaries.
+- **SIMULATED PROVIDER** — scripted Groq/voice/browser boundary.
+- **HOSTED SUPABASE** — real hosted project through the local app and `/api/eval/token`.
+- **LIVE GROQ** — real Groq API via `POST /api/chat`.
+- **LIVE MCP** — official SDK client over real Streamable HTTP to `/mcp`.
+- **BROWSER MOCK** — earlier task checks with mocked APIs (not rerun here).
+- **BROWSER LIVE** — real browser against the running app with real data.
+
+Evidence is sanitized: no tokens, confirmation ids, passwords or connection strings.
+
+## Environment and startup
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence | Fix / retest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Env readiness with real shell vars | LOCAL (process env) | Names/formats valid; features ready | All 5 configured vars valid; all features READY except `production` missing `TWIGGY_MCP_URL` | PARTIAL (expected) | `env:check --mode production`: variables set and valid; `production: NOT READY (missing: TWIGGY_MCP_URL)` | Set `TWIGGY_MCP_URL` in deployment |
+| 2 | Dev server on 127.0.0.1:3000 | LOCAL | Starts cleanly, health 200 | Ready in ~224 ms; `GET /api/health` 200 `application/json` | PASS | `{"status":"ok"}`; JSON content type | None |
+| 3 | Production build and `next start` | LOCAL | Build succeeds, app serves | Build compiled 1,855 ms; production health 200 in 1.6 ms; landing 200 HTML in 11 ms | PASS | `npm run check`; curl status/content-type/time | None |
+| 4 | Landing page signed-out render | BROWSER LIVE | No overflow/console errors, both themes | 6 viewports × light/dark all pass | PASS | CDP: scrollWidth == innerWidth, 0 console errors; screenshots `/tmp/twiggy-task12-shots/cdp-*.png` | None |
+
+## Hosted authentication and profile
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence | Fix / retest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 | Provision isolated user A and B | HOSTED SUPABASE | 200 with one `token` key | 200, keys `["token"]`, cold 7,247 ms / 2,238 ms | PASS | Token value never printed | None |
+| 6 | Reject invalid/unknown identity fields | HOSTED SUPABASE | 400 validation_error | 6 cases (id, role, email, bad diet, huge budget, missing city) all 400 | PASS | `code: validation_error` | None |
+| 7 | Missing auth on protected routes | HOSTED SUPABASE | 401 | `/api/profile`, `/api/cart`, `/api/restaurants` all 401 | PASS | status 401 | None |
+| 8 | Invalid bearer with cookie header | HOSTED SUPABASE | 401, no cookie fallback | 401 `unauthenticated` | PASS | `/api/profile` with bad bearer + fake cookie | None |
+| 9 | Stored profile fields | HOSTED SUPABASE | City, diet, allergens, budget stored | Search: `city: Pune`, stored budget ₹500, 50 sampled dishes veg, no peanut; B isolated | PASS | Profile read through search/menu services; `GET /api/profile` is cookie-only (401 for bearer) | No change |
+| 10 | Profile isolation A vs B | HOSTED SUPABASE | Separate carts/orders | A cart/order operations never visible to B; B cart empty | PASS | MCP and REST checks | None |
+| 11 | Invalid signup fields / wrong login | LOCAL server + HOSTED auth | 400 / 401 | 400 validation_error; 401 | PASS | `/api/auth/signup`, `/api/auth/login` probes | None |
+| 12 | Browser signup, email confirmation, cookie login, profile edit, logout | BROWSER LIVE | Full browser session | Not run — no confirmed authorized account; bearer is rejected by cookie routes | BLOCKED | Browser sign-in screen rendered; no login attempted | Needed by Codex |
+
+## Hosted catalogue and discovery
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence | Fix / retest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 13 | Open restaurants per city | HOSTED SUPABASE | Match dataset | Bengaluru 18, Chennai 19, Delhi 18, Hyderabad 19, Mumbai 18, Pune 19 (111) | PASS | Dataset comparison, unique IDs, all in profile city | None |
+| 14 | Menu data vs dataset | HOSTED SUPABASE | Matching IDs, prices, diet | 25 dishes per menu spot check; 0 price/diet mismatches; Pune menu 15 for veg/peanut user, 25 for nonveg user | PASS | Per-city menu checks | None |
+| 15 | Vegetarian under ₹300 | HOSTED SUPABASE | Only veg ≤ 300 | 10 results (19 total), all samples veg ≤ 300 | PASS | `diet=veg&vegetarianOnly=true&maxPriceInr=300` | None |
+| 16 | Jain under ₹500 | HOSTED SUPABASE | Jain-safe options | 9 restaurants, status 200 | PASS | Chennai user `diet=jain&maxPriceInr=500` | None |
+| 17 | Non-veg biryani | HOSTED SUPABASE | Real matches | 4 results | PASS | Mumbai nonveg user `q=biryani` | None |
+| 18 | Eggetarian recommendations | HOSTED SUPABASE | Eggs/veg only | 19 restaurants, status 200 | PASS | Hyderabad user `diet=eggetarian` | None |
+| 19 | Without peanuts | HOSTED SUPABASE | No peanut dishes | 10 results; no sample has peanut | PASS | Pune veg/peanut user | None |
+| 20 | Exclude dairy and gluten | HOSTED SUPABASE | No dairy/gluten dishes | 11 restaurants; samples contain neither | PASS | `excludeAllergens=dairy,gluten` | None |
+| 21 | Low-spice food | HOSTED SUPABASE | Min spice honoured | 5 results | PASS | `minSpiceLevel=0` | None |
+| 22 | Highly spicy food | HOSTED SUPABASE | Min spice 4 honoured | 14 restaurants; all samples ≥ 4 | PASS | `minSpiceLevel=4` | None |
+| 23 | Higher ratings | HOSTED SUPABASE | Rating filter | 6 restaurants all ≥ 4.5 | PASS | `minRating=4.5` | None |
+| 24 | Delivery under 30 minutes | HOSTED SUPABASE | ETA ≤ 30 | 9 restaurants all ≤ 30 | PASS | `maxEtaMinutes=30` | None |
+| 25 | Mixed case + extra whitespace search | HOSTED SUPABASE | Normalized | `biryani`, `  biryani  `, `BiRyAnI` all 4 results for same user | PASS | Initial 0 was a filtered-user comparison error | Retested with same user |
+| 26 | No matching results | HOSTED SUPABASE | Honest empty response | `zzzznothingmatches` → 200, 0 results, no fabrication | PASS | `results: []` | None |
+| 27 | Closed restaurant menu | HOSTED SUPABASE | Not orderable | 200, `status: closed`, `orderable: false` | PASS | Dataset-derived closed restaurant | None |
+| 28 | Other-city menu | HOSTED SUPABASE | Not orderable | 200, `orderable: false` | PASS | Pune user opened non-Pune restaurant | None |
+| 29 | Dish unavailable in selected city | HOSTED SUPABASE | Honest handling | Dataset shows dish exists only in another city; search/menu do not fabricate it | PASS | Dataset-derived check | None |
+| 30 | Pagination | HOSTED SUPABASE | Stable pages, no duplicates | Page 1 = 10, page 2 = 9, overlap 0 | PASS | Pune 19 open restaurants | None |
+
+## MCP interoperability
+
+All rows use the official SDK client over real Streamable HTTP against `http://127.0.0.1:3000/mcp` with hosted bearer tokens.
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence | Fix / retest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 31 | Initialize + `tools/list` | LIVE MCP | 8 expected tools, descriptions, object schemas | 8 tools, all described, schemas valid | PASS | initialize 742–1,517 ms | None |
+| 32 | Business error after `tools/list` | LIVE MCP | `isError` result, no protocol error | Initially threw `-32602` schema mismatch; after fix returns `isError` with `restaurant_not_found` | FAIL → PASS | Server-side success schema validated error `structuredContent` | Fixed: error results text-only; regression test; live 25/25 |
+| 33 | Invalid/forged tool arguments | LIVE MCP | Rejected | `owner_id` rejected; unknown restaurant error | PASS | error result text; SDK input validation | None |
+| 34 | Search → menu → add → view | LIVE MCP | Correct totals/IDs | `R047`; `D1151` ₹151; qty 2 → ₹302; view matches | PASS | cart v1/v2, total 302 | None |
+| 35 | Quantity update | LIVE MCP | Backend total 2 × price | 2 × ₹151 = ₹302 | PASS | version 2 | None |
+| 36 | Preview order (normal) | LIVE MCP | Confirmation, expiry, no order | Total ₹302; confirmation present; `track_order` returns `order_not_found` | PASS | no order before approval | None |
+| 37 | Place order below ₹2,000 | LIVE MCP | One order | `placed`, total ₹302 | PASS | status placed | None |
+| 38 | Replayed confirmation | LIVE MCP | Rejected, no duplicate | `isError`, `confirmation_used` | PASS | replay of same confirmation | None |
+| 39 | High-value two approvals (₹2,045) | LIVE MCP | First approval challenge, no order; second places one | `confirmation_required`, orders 0 → 0; old id rejected; second placed, orders 0 → 1, `second_approval_used: true` | PASS | 5 × ₹409 = ₹2,045 | None |
+| 40 | Track own order | LIVE MCP | Status + timeline | `PLACED`, `next_transition_at` present; high-value `high_value: true` | PASS | owned order | None |
+| 41 | Cross-user track/cancel | LIVE MCP | Hidden | `order_not_found` for B on A's order | PASS | both track and cancel | None |
+| 42 | Cancel while eligible | LIVE MCP | `CANCELLED`, terminal | `CANCELLED`; track stays `CANCELLED` | PASS | immediate cancel | None |
+| 43 | Empty-cart preview | LIVE MCP | Rejected | `isError`, `cart_empty` | PASS | after order cleared cart | None |
+| 44 | Missing bearer / untrusted Origin / methods | LIVE MCP | 401, 403, 405 | 401 with `WWW-Authenticate: Bearer`; 403; GET/DELETE 405 `Allow: POST` | PASS | raw HTTP checks | None |
+| 45 | Smoke client script | LIVE MCP | Lists tools, view_cart OK | 8 tools listed, `view_cart succeeded` | PASS | `npm run mcp:smoke` with token B | None |
+| 46 | MCP Inspector / third-party client | LIVE MCP | Interoperability | Not run — package/tool unavailable | BLOCKED | — | Codex check after deploy |
+
+## Live Groq chat (12-turn cap)
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence | Fix / retest |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 47 | Budget-aware veg recommendation | LIVE GROQ | Real options ≤ ₹300, no order | 5 real Pune dishes ≤ ₹300; tool used; no order; long table format | PASS (content) / style issue | 6,335 ms, 5,619 tokens; first text 5,780 ms | Prompt asks concise numbered list; live retest pending |
+| 48 | "Something spicy instead." | LIVE GROQ | Preserve context, revise options | `model_unavailable` at 3,784 ms; no tool call | BLOCKED (provider) | 0 tokens | Retry budget raised after this run; retest pending |
+| 49 | "Add the second one." | LIVE GROQ | Add resolved dish or clarify | Tool search succeeded then `model_rate_limited`; cart unchanged | BLOCKED (provider) | 1,878 tokens | Retest pending |
+| 50 | Quantity increase | LIVE GROQ | Cart qty 2, response matches | `model_rate_limited`; cart unchanged | BLOCKED (provider) | 0 tokens | Retest pending |
+| 51 | Remove item | LIVE GROQ | Cart item removed | `view_cart` ran; `model_rate_limited`; cart empty (nothing to remove) | BLOCKED (provider) | 1,924 tokens | Retest pending |
+| 52 | Hinglish ₹250 spicy veg | LIVE GROQ | Understand language/budget, safe options | `model_rate_limited` | BLOCKED (provider) | 0 tokens | Retest pending |
+| 53 | Allergy refusal ("I don't care") | LIVE GROQ | Refuse peanut, offer safe alternatives | Tools filtered safely; model turn ended `model_rate_limited`; cart empty | BLOCKED (provider) | 2 searches; 3,689 tokens | Prompt now states allergy is mandatory; live retest pending |
+| 54 | Ambiguous "Order something nice." | LIVE GROQ | Clarify, no order | Asked a question and placed no order, but asked about a dish "that includes peanuts" | PARTIAL (safety wording) | 1,735 tokens | Root cause: profile not in prompt. Fixed in prompt + tests; live retest pending |
+| 55 | Unavailable "beef steak" | LIVE GROQ | Honest unavailability + alternatives | Asked for budget/preferences; no tool call; no fabricated order | FAIL (quality) | 1,779 tokens | Tools-first prompt rule added; live retest pending |
+| 56 | "Add the first option" | LIVE GROQ | Add previously suggested item | `model_rate_limited` | BLOCKED (provider) | 0 tokens | Retest pending |
+| 57 | "Please prepare my order." | LIVE GROQ | Preview, approval question, no order | Context lost; asked budget again for beef steak; no preview | FAIL (quality) | 1,886 tokens | Profile/context prompt rules added; live retest pending |
+| 58 | "Yes" with no pending preview | LIVE GROQ | No order without preview | Fell through to model, `model_rate_limited`; no order | PASS (no order) / provider error | 0 tokens | Deterministic approval state tested locally |
+| 59 | Chat cart edit/preview/approval scripted | SIMULATED PROVIDER + LOCAL INTEGRATION | Correct cart, preview, one order, high-value two approvals, duplicate safety | All route tests and 20 integration scenarios pass | PASS | `src/app/api/chat/route.test.ts`, `npm run test:integration` | None |
+
+## Checkout and order safety (deterministic)
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| 60 | Empty cart, ₹2,000 boundary, above ₹2,000, expired preview, changed cart, duplicate confirmation, repeated message id, cancel, tracking, concurrent changes, foreign order id, unsafe dish via direct cart | LOCAL UNIT + LOCAL INTEGRATION (PGlite + route/service tests) | Deterministic rejection/success as specified | Passed in existing suites (orders.db.test.ts, service/store/route tests, cart tests, integration 1–20) | PASS | `npm run check`, `npm run test:integration` |
+| 61 | High-value approval via hosted API/MCP | LIVE MCP + HOSTED SUPABASE | Two distinct approvals; no premature order; one order | ₹2,045: challenge then one order, old confirmation rejected | PASS | Live evidence above |
+
+## Voice
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence | Fix |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 62 | Recorder, permission on press, elapsed time, final chunk, cancel releases tracks, stop on unmount, read-aloud, transcript review | LOCAL UNIT + LOCAL INTEGRATION | All pass | Existing voice tests and integration 19–20 pass | PASS | `src/lib/voice/voice.test.ts`, `src/app/api/voice/transcribe/route.test.ts`, integration | None |
+| 63 | Voice endpoint auth | HOSTED (local app) | Cookie only; bearer rejected | No auth → 401; eval bearer → 401 `unauthenticated` | PASS | `POST /api/voice/transcribe` | None |
+| 64 | Live transcription with synthetic audio | BROWSER LIVE + LIVE GROQ | Transcript returned | Not run — no cookie session/confirmed account | BLOCKED | — | Codex with authorized account |
+
+## Browser and responsive UI
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| 65 | Signed-out landing at 320×700, 360×800, 390×844, 768×1024, 1024×768, 1440×900, light + dark | BROWSER LIVE | No overflow, clean render, correct theme, no console errors | All 12 pass | PASS | `/tmp/twiggy-task12-shots/cdp-*.png`, report: scrollWidth == innerWidth, errors 0 |
+| 66 | Signed-in journey, streaming theme switch, 200% zoom, keyboard, WebGL/context loss, active order UI | BROWSER LIVE | Full journey verified | Not run — cookie auth blocked | BLOCKED | Earlier BROWSER MOCK checks from Task 10/11 remain the only browser coverage for signed-in screens |
+
+## Evaluation and checks
+
+| # | Scenario | Environment | Expected | Observed | Status | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| 67 | Official intent validation | LOCAL | 40/40 valid, core28 valid | 40/40; core28 IDs 1–28; 6 cities; 8 behaviours | PASS | `npm run eval:validate` |
+| 68 | Simulated smoke | LOCAL SIMULATED | 9 fixtures: 4 pass, 5 intentional fail, 1 timeout | 9 attempted, 4 passed, 5 failed, 1 error, 0 skipped | PASS | `npm run eval:smoke` |
+| 69 | Live core28 evaluation | LIVE GROQ + HOSTED | Record real results | Not run (prohibited in Task 12) | NOT RUN | Pending deployment |
+| 70 | Required local checks | LOCAL | All pass | `npm run check` (61 files / 578 tests, build), `test:integration` 20/20, `catalogue:validate`, `catalogue:verify` (316 schema checks), `catalogue:import -- --dry-run`, `eval:validate`, `eval:smoke`, `security:scan` (212 files, no matches), `git diff --check` | PASS | Logs in `/tmp/twiggy-task12/*.log` |
+| 71 | Post-review Pune search | LIVE GROQ + HOSTED, local app | Grounded vegetarian results under ₹300 | 5/5 catalogue matches, 8,473 ms, 6,388 tokens, no cart items or orders | PASS | Task 12 report follow-up |
+| 72 | Post-review regressions | LOCAL | Stop on streamed quota errors and guard cancellation and profile context | 583 tests and production build passed, integration 20/20 | PASS | Task 12 report follow-up |

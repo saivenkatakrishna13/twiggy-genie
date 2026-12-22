@@ -4,9 +4,10 @@ This guide covers the steps to connect Twiggy Genie to a hosted Supabase project
 
 ## Current state
 
-- Verified on hosted in earlier tasks: only the profiles migration (`20261221000000_create_profiles.sql`). Confirm this with the read-only schema check below before you apply anything.
-- Not yet applied on hosted: catalogue (with the updated function revokes), cart, orders and chat migrations. Hosted catalogue import, hosted auth/MCP/live evaluation and a real browser walkthrough are also pending.
-- Verified locally: all 540 original tests plus the new Task 11 tests; catalogue validation and PGlite verification; simulated evaluation fixtures; secret scan.
+- Completed on hosted by Codex: migrations 01–05 applied, read-only schema verification passed with 315 checks and zero problems, official catalogue imported, independent hosted verification reported zero mismatches, authenticated role visibility verified. The database holds 120 restaurants, 3,000 dishes, 6 cities, 20 restaurants per city, 25 dishes per restaurant and 111 open / 9 closed restaurants. Do not repeat migrations, reset tables, re-import or edit catalogue rows.
+- Verified live by Task 12 through the local app against that hosted database: evaluation-token provisioning, bearer auth boundaries, catalogue search/menus across all six cities, and MCP lifecycle with the official SDK client (standard order plus ₹2,045 two-approval order).
+- Still pending: browser cookie sign-up/login with email confirmation, live voice transcription with a cookie session, live Groq chat retest after the TPM rate limit and prompt/retry fixes, MCP Inspector/third-party client, full signed-in browser walkthrough and the live core28 evaluation.
+- Verified locally: 61 test files / 578 tests (`npm run check`), 20 integration scenarios, catalogue validation and PGlite verification, simulated evaluation fixtures, secret scan. See `docs/TASK-12-INTEGRATION-REPORT.md` and `docs/LIVE-TEST-MATRIX.md`.
 
 ## Required environment variables
 
@@ -123,21 +124,26 @@ Scenarios 1–16 cover signup/login/session recovery, profile isolation, vegetar
 
 | Check | Local | Hosted |
 | --- | --- | --- |
-| `npm run check` | Done in Task 11 | Not applicable |
+| `npm run check` | Done in Task 12: 61 files / 578 tests, build passes | Not applicable |
 | `npm run test:integration` | 20 scenarios pass | Not applicable |
-| `npm run env:check` | Synthetic environment only | Run with real deployment variables |
-| Migrations 1–5 | PGlite applies all five | Codex must apply 2–5 (migration 2 includes the updated revokes) |
-| Schema SQL check | Passes in PGlite (316 checks) | Codex must run it |
-| Catalogue import and verify | Passes on PGlite | Codex must run import then read-only verify |
-| Auth, cart, orders, chat, voice, MCP | Covered by local tests with simulated boundaries | Codex must run with real keys and browser |
-| Live 25+ evaluation | Simulated fixtures only | Codex must run and record real results |
+| `npm run env:check` | Run with real local shell vars: all READY except production missing `TWIGGY_MCP_URL` | Set deployment vars and run `--mode production` |
+| Migrations 1–5 | PGlite applies all five | Applied on hosted by Codex; schema check 315 checks, 0 problems |
+| Schema SQL check | Passes in PGlite (316 checks) | Passed on hosted by Codex (315 checks, 0 problems) |
+| Catalogue import and verify | Passes on PGlite | Imported and verified on hosted by Codex; Task 12 live API checks match dataset for all six cities |
+| Auth | Local tests pass | Eval bearer provisioning and 401 boundaries verified live; browser cookie sign-in BLOCKED (no confirmed account) |
+| Cart, checkout, orders, high-value approval | Local tests and PGlite pass | MCP live: add/view/qty/preview/place/track/cancel, replay, isolation, ₹2,045 two-approval flow all pass |
+| MCP | Loopback SDK tests pass | Live SDK client 25/25 standard + 9/9 high-value pass; Inspector/third-party pending |
+| Genie chat | Scripted tests pass; prompt/retry fixes tested | 12 live turns: 1 good recommendation, 8 provider rate limits, 3 quality issues found and fixed in prompt (retest pending) |
+| Voice | Local tests pass | Endpoint correctly rejects missing auth and eval bearer (401); live transcription BLOCKED (cookie session) |
+| Browser | CDP landing checks pass at 6 viewports × light/dark, 0 overflow/console errors | Signed-in journey pending cookie auth |
+| Live 25+ evaluation | Simulated fixtures only (9: 4 pass / 5 intentional fail) | Codex must run core28 live and record real results |
 
 ## Exact next actions for Codex
 
-1. Apply migrations 2–5 in order to hosted Supabase (migration 2 keeps authenticated profile validation working).
-2. Run `supabase/verification/verify_schema.sql` on hosted and confirm no `MISSING` rows.
-3. Export the server-side variables in your shell (never commit them) and run `npm run env:check -- --mode production`.
-4. Run `npm run catalogue:import -- --dry-run`, then `SUPABASE_DB_URL=... npm run catalogue:import`, then `SUPABASE_DB_URL=... npm run catalogue:verify:hosted`.
-5. Run hosted auth, commerce, MCP, chat, voice and browser checks from the list above.
-6. Run the live evaluation with explicit opt-in and record real results.
-7. Rotate any secrets exposed during setup and confirm `.env.local` stays uncommitted.
+1. Review and commit Task 12 changes. Do not repeat hosted migrations or the catalogue import.
+2. Set `TWIGGY_MCP_URL` in the deployment (`https://<host>/mcp`); run `npm run env:check -- --mode production` and confirm all READY.
+3. Check Groq limits (8k TPM observed). Wait for the TPM window or consider a higher tier/Flex for evaluation, then retest the live chat scenarios after the prompt and 15 s retry fixes.
+4. Create/confirm an authorized browser test account (do not disable email confirmation). Run the signed-in browser journey, 200% zoom, theme switch during streaming, live voice with synthetic audio and order timeline.
+5. Run `npm run eval:live -- --target https://<deployment-host> --subset core28 --out eval-reports/live` and record real results.
+6. Verify MCP Inspector or a third-party client against the deployed `/mcp`.
+7. Rotate any secrets exposed during setup, confirm `.env.local` stays uncommitted, commit, push and deploy; keep the service available through 31 January 2027.

@@ -26,7 +26,7 @@ The repository has five versioned migrations. Apply them in this order:
 4. `supabase/migrations/20261224000000_create_orders.sql` — confirmations, orders, order items and placement/cancel RPCs (Task 05).
 5. `supabase/migrations/20261225000000_create_chat.sql` — chat conversations, messages, pending actions and chat RPCs (Task 07).
 
-Only the profiles migration has been applied to the hosted database. The others need a hosted run by Codex before hosted checks; migration 2 now restricts the two shared validators to authenticated users for profile writes. See [docs/HOSTED-INTEGRATION.md](docs/HOSTED-INTEGRATION.md) for the ordered hosted steps, read-only schema verification and environment checks. The sections below describe each migration.
+All five migrations have been applied to the hosted database by Codex. Hosted schema verification passed with 315 checks and zero problems, the official catalogue was imported, and read-only hosted verification reported zero mismatches (120 restaurants, 3,000 dishes, 6 cities, 111 open / 9 closed). Task 12 verified evaluation-token provisioning, hosted catalogue search/menus across all six cities and live MCP flows (including the ₹2,000 second-approval flow) against that database. See [docs/HOSTED-INTEGRATION.md](docs/HOSTED-INTEGRATION.md) for verification commands and the remaining checks (browser cookie sign-in, live voice, live chat retest and live evaluation). The sections below describe each migration.
 
 For a disposable local Supabase stack, install the Supabase CLI and Docker. Run `supabase init` once if the project has no `supabase/config.toml`. The reset below recreates the local database and applies migrations.
 
@@ -169,7 +169,7 @@ Known limitations and operational notes:
 - This endpoint is public by design, so it adds account-creation abuse and Supabase quota risk. There is no app-level distributed rate limiter or CAPTCHA in this repository; Supabase Auth rate limits and project quotas apply, and real `429` responses preserve a safe `Retry-After` header.
 - Evaluation accounts and profiles remain stored for later judging until you remove them. Their `app_metadata.twiggy_eval` flag identifies them. Delete them through Supabase dashboard/Auth admin when needed; profile rows cascade with the auth user.
 - To disable public provisioning after judging, unset `SUPABASE_SECRET_KEY` in the deployment (the route then returns `503 eval_not_configured`) or remove the route from the deployment. No new infrastructure or judge-blocking limits were added.
-- Live evaluation provisioning and email settings still need verification.
+- Hosted evaluation-token provisioning was verified in Task 12 (isolated users with stored profiles). Browser email confirmation, login and session cookies still need verification with an authorized test account.
 
 ## Food safety rules (groundwork)
 
@@ -190,7 +190,7 @@ The eval, bearer and safety tests use fake credentials, synthetic fixtures and a
 
 Task 03 adds the official catalogue migration, offline validation, explicit import, two read-only routes and shared services for future MCP tools.
 
-Migration path: `supabase/migrations/20261222000000_create_catalogue.sql`. It creates the `public.dish_veg_type` enum (`veg`, `egg`, `nonveg`), `public.restaurants` and `public.dishes` tables, primary and foreign keys, checks for IDs, coordinates, ratings, hours, price band, spice 0–5, integer INR prices, prep time and the seven allergen labels (`dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`), plus indexes on city/open state and restaurant/price. RLS is enabled; `authenticated` has select only with read policies; `anon`, `public` and all write grants are revoked. Raw restaurant descriptions stay in the table but are never selected for search or menu responses. Apply it once to a fresh database (local or hosted) through your normal migration process; the hosted import is not run by this repository task.
+Migration path: `supabase/migrations/20261222000000_create_catalogue.sql`. It creates the `public.dish_veg_type` enum (`veg`, `egg`, `nonveg`), `public.restaurants` and `public.dishes` tables, primary and foreign keys, checks for IDs, coordinates, ratings, hours, price band, spice 0–5, integer INR prices, prep time and the seven allergen labels (`dairy`, `egg`, `gluten`, `peanut`, `shellfish`, `soy`, `tree_nut`), plus indexes on city/open state and restaurant/price. RLS is enabled; `authenticated` has select only with read policies; `anon`, `public` and all write grants are revoked. Raw restaurant descriptions stay in the table but are never selected for search or menu responses. Apply it once to a fresh database (local or hosted) through your normal migration process. The hosted migration and catalogue import are already complete; hosted verification is read-only.
 
 Official data: `data/twiggy_genie_v1/restaurants.json` and `dishes.json` are the canonical inputs (kept out of Git). CSV files are duplicates and `intents.json` is never a production source. IDs are kept as text (`R001`, `D0001`), prices as integer INR, and `spice_level` supports 0–5, including the 430 official dishes at 0. An empty allergen array means a known empty list; a missing field is rejected. `veg_type` maps explicitly to the safety module: `veg` to `vegetarian`, `egg` to `egg`, `nonveg` to `nonvegetarian`. Unknown safety values fail closed.
 
@@ -390,6 +390,8 @@ Messages are limited to 1–1000 characters. Roles, history, tool results, owner
 
 ### Agent and tools
 
+For chat cancellation, send a direct request such as `Cancel order <full UUID>` in the current message. A previous tracking request cannot authorize cancellation. Genie defaults to three restaurants or eight dishes per page when it omits a page size. Other MCP clients keep their existing defaults.
+
 The route opens a real MCP `Client` with `StreamableHTTPClientTransport` against the fixed server-configured endpoint (`TWIGGY_MCP_URL`, default `http://127.0.0.1:3000/mcp`; only `/mcp` over HTTPS or loopback HTTP, no credentials, query or hash in the URL; redirects are refused). It lists the tools from `/mcp` and exposes only the seven non-placement tools to the model: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `track_order`, `cancel_order`. `place_order` is never offered to the model. Each model call uses Vercel AI SDK `streamText` with `groqChatSettings` (Groq, default service tier, existing 429/498 retry and warning behavior).
 
 The chosen model is Groq's configured chat model from `src/lib/ai/groq.ts`. Limits: 1–1000 char message, at most 6 model steps per turn, 25 s per model call, 60 s per turn, 15 s per MCP tool call, 20 s for placement, 12000 chars per tool result (truncated), 24 history messages at 2000 chars each, 4000 chars per text delta event, 8000 chars saved per assistant message. Injected `idempotency_key` values come from `message_id` + tool call id, so a duplicated message cannot repeat a cart edit. Cancellation propagates from the request/stream reader to the model stream and to in-flight MCP tool calls. Placement already started is allowed to finish (so a disconnect cannot leave a half-done order or cause a replay); a cancelled model turn never saves a reply.
@@ -535,7 +537,7 @@ Live flow and approval rules:
 - Each live case creates a fresh isolated user through the real `POST /api/eval/token`, then sends the actual intent text to `POST /api/chat` (agent → MCP → commerce). It records sanitized events, tool names and outcomes, turn latency, usage, cart/order state and checks. Saved reports never include tokens, authorization headers, confirmation handles, private profile data or raw provider diagnostics.
 - A separately logged `"yes"` turn is sent only after a real `preview` event and a clear confirmation question that matches the preview total (`--no-approvals` disables follow-ups). Above ₹2,000 a second `"yes"` is sent only for a distinct `high_value` question with a total above ₹2,000. Placement is never called directly, and completed or errored cases in the saved report are retained on resume.
 - If a process crashes before writing the report, reconcile the simulated orders before starting again. Resume requires a readable report with the same mode, schema and target origin.
-- `--resume` reads the existing `report.json` in the output directory, keeps completed **and errored** case results, and runs only missing or skipped cases. On HTTP 429 the current case is marked `rate_limited`, later cases are `skipped`, the partial report is saved, and the exit code is 2; run again later with `--resume`. Errored cases stay kept because they may have placed a simulated order before the failure.
+- `--resume` reads the existing `report.json` in the output directory, keeps completed **and errored** case results, and runs only missing or skipped cases. On HTTP 429 or a streamed quota error the current case keeps its `rate_limited` or `model_rate_limited` error, later cases are `skipped`, the partial report is saved, and the exit code is 2; run again later with `--resume`. Errored cases stay kept because they may have placed a simulated order before the failure.
 
 Programmatic checks (`src/lib/eval/evaluate.ts`) use structured evidence only:
 
@@ -562,19 +564,22 @@ See `docs/RELEASE-CHECKLIST.md` for Codex deployment steps and `docs/WALKTHROUGH
 - [x] Local Next.js foundation, public configuration validation and health route
 - [x] [Authentication and profiles](docs/FREEBUFF-01.md) verified locally
 - [x] [Evaluation tokens, bearer authentication and food safety rules](docs/FREEBUFF-02.md) verified locally
-- [x] Applied and verified the hosted profiles migration
-- [ ] Live auth and evaluation token checks
+- [x] Applied and verified the hosted profiles migration (Codex)
+- [x] Applied and verified hosted migrations 2–5, schema check (315 checks) and official catalogue import (Codex)
+- [x] Hosted evaluation-token provisioning and bearer catalogue/MCP checks (Task 12)
+- [ ] Hosted browser cookie sign-up/login and email confirmation checks
 - [x] Local catalogue import, search, menus and ETA
 - [x] Local cart and isolation checks
 - [x] Local checkout, tracking and cancellation
-- [ ] Hosted catalogue import, commerce and isolation tests
-- [ ] Remote MCP and confirmation checks (all eight tools verified locally over loopback Streamable HTTP; hosted MCP and third-party clients remain)
+- [x] Hosted catalogue import and hosted search/menu checks for all six cities (Task 12)
+- [x] Hosted MCP: all eight tools, lifecycle, isolation and high-value two-approval flow verified with the official SDK client (Task 12; MCP Inspector and third-party clients remain)
 - [x] Local streaming Genie agent, server-side approvals and chat persistence (live model quality pending)
 - [x] Web UI, live cart and tracking (local implementation; simulated-response Chrome navigation checks; real browser walkthrough pending)
 - [x] Local Task 10 redesign: Saffron/Midnight themes, lazy 3D bowl with static SVG fallback, dish art, responsive flows, cart sheet and bottom navigation, voice input endpoint and opt-in read-aloud (local tests and isolated-mock browser checks; live provider and real-device checks pending)
 - [x] Local evaluation runner, official intent validation, simulated fixture checks, secret scan and release docs (live 25+ evaluation pending)
-- [x] Task 11 hosted readiness: read-only schema verification SQL, catalogue import safety, 20-scenario integration suite, env check and hosted integration guide (hosted migrations/import and live checks pending)
-- [ ] Task 11 hosted-only checks: apply migrations 2–5, import catalogue, run `catalogue:verify:hosted`, hosted auth/MCP/chat/voice/browser checks
+- [x] Task 11 hosted readiness: read-only schema verification SQL, catalogue import safety, 20-scenario integration suite, env check and hosted integration guide; hosted migrations and import completed by Codex
+- [x] Task 12: fixed MCP error results rejected by the official SDK client, raised the bounded Groq retry wait to 15 s, injected stored profile constraints and tools-first rules into the Genie prompt, added 5 regression tests (61 files / 578 tests), verified hosted auth/catalogue/MCP and landing pages at six viewports (see [Task 12 report](docs/TASK-12-INTEGRATION-REPORT.md) and [live test matrix](docs/LIVE-TEST-MATRIX.md))
+- [ ] Task 12 remaining checks: browser cookie sign-in, live voice, live Groq retest (8k TPM limit hit) and live core28 evaluation
 - [ ] Live 25+ evaluations, hosted checks, deployment and submission checks
 
 See [architecture](ARCHITECTURE.md) and [hosted integration guide](docs/HOSTED-INTEGRATION.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
@@ -607,3 +612,6 @@ See [architecture](ARCHITECTURE.md) and [hosted integration guide](docs/HOSTED-I
 - Freebuff implemented Task 10: semantic Saffron/Midnight themes with pre-paint preference, self-hosted fonts, original icons, dish art and lazy Three.js bowl with SVG fallback, responsive app shell with cart Sheet and phone navigation, rebuilt Browse/Genie/Cart/Orders/Profile/Auth flows, opt-in voice input with a bounded same-origin transcription route and read-aloud, extended tests and documentation. No live provider, hosted or deployment actions were taken.
 - Codex restored mobile navigation, fixed overlapping bowl art, connected native MediaRecorder and final audio delivery, restricted transcription to cookie sessions and tested draft review with synthetic audio and a simulated transcript.
 - Freebuff implemented Task 11 local hosted readiness: read-only schema verification SQL with PGlite tests, tighter catalogue import (preflight rejection of unexpected rows, post-upsert field read-back, rollback on mismatch) plus dry-run and read-only hosted verify commands, environment validator and `env:check`, legal-only route fixes (profile 503 `auth_unavailable`, duplicate order poll pause), 20-scenario integration suite, and `docs/HOSTED-INTEGRATION.md`. No hosted database, live provider or deployment action was taken.
+- Codex applied hosted migrations 1–5, verified the schema (315 checks, 0 problems) and imported/verified the official catalogue on hosted.
+- Freebuff implemented Task 12: live-tested hosted auth/catalogue/MCP and 12 bounded live Groq chat turns; fixed MCP error-result schema validation (text-only errors), increased bounded Groq retry wait to 15 s, and injected sanitized stored profile constraints plus tools-first rules into the Genie prompt; added regression tests (61 files / 578 tests); verified landing pages at six viewports in both themes; wrote `docs/TASK-12-INTEGRATION-REPORT.md` and `docs/LIVE-TEST-MATRIX.md`. No commit, push, deploy, hosted migration, import or credential change was made.
+- Codex reviewed Task 12, restricted profile text and cancellation authorization, reduced default chat result sizes and fixed evaluation stopping on streamed quota errors. A live search matched five catalogue entries.

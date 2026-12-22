@@ -4,7 +4,7 @@ Use this file for handoffs across sessions. Read docs/FREEBUFF-QUEUE.md first. K
 
 ## Resume here
 
-Tasks 01–10 passed local checks. Only the profiles migration has been verified on the hosted database. Hosted commerce, real-browser/device, live voice, live model and live 25+ evaluation checks are pending.
+Tasks 01–12 completed. Codex applied all five hosted migrations (315 schema checks, 0 problems) and imported/verified the official catalogue. Task 12 verified hosted eval tokens, catalogue across six cities, live MCP (standard and high-value) and the signed-out landing page at six viewports. Pending: browser cookie sign-in/email confirmation, live voice, live Groq chat retest (8k TPM limit hit) and live core28 evaluation. See `docs/TASK-12-INTEGRATION-REPORT.md` and `docs/LIVE-TEST-MATRIX.md`.
 
 | Task | Status | Last check | Next action |
 | --- | --- | --- | --- |
@@ -16,7 +16,8 @@ Tasks 01–10 passed local checks. Only the profiles migration has been verified
 | 08 Web app | LOCAL PASS | UI, API helpers and Chrome smoke checks | Verify hosted sign-in and checkout |
 | 09 Evals and release | LOCAL PASS | npm run check (51 files / 505 tests); 40/40 intents validated; simulated smoke 9 fixtures; secret scan clean; build without .env/data | Codex: hosted checks, live 25+ eval, commits |
 | 10 Redesign, 3D, voice | LOCAL PASS (local only) | npm run check (56 files / 540 tests); Chrome screenshots with isolated mocks; eval:validate 40/40; eval:smoke 9 simulated; secret scan 199 files clean; git diff --check clean | Hosted and real-device checks |
-| 11 Hosted readiness | LOCAL PASS (local only) | Local Task 11 checks recorded below | Codex: apply migrations 2–5, verify schema, import + verify hosted catalogue, live checks |
+| 11 Hosted readiness | HOSTED SETUP DONE (Codex); local checks pass | Migrations 1–5 applied; schema 315 checks 0 problems; catalogue imported + verified | Task 12 live checks |
+| 12 Live integration and hardening | PARTIAL (hosted/MCP pass; live Groq rate-limited; cookie browser auth blocked) | `npm run check` (61 files / 578 tests); integration 20/20; live MCP 25/25 + high-value 9/9; 12 live chat turns | Codex: retest live chat, cookie browser/voice, core28 eval, deploy |
 
 ## Per-task handoff
 
@@ -118,5 +119,19 @@ Status: LOCAL PASS (local validation, hosted setup pending).
 - Catalogue safety: dry-run needs no DB; controlled import validates the whole dataset, rejects existing IDs not in the dataset before any write, upserts in one transaction, compares every field on read-back and rolls back on any mismatch; repeat import is safe; `catalogue:verify:hosted` is read-only and reports counts plus up to 100 issues.
 - Env check: pure validator with modes `all`, `local`, `auth`, `import`, `chat`, `voice`, `mcp`, `eval`, `production`; reports only names, presence and format issue; detects server-only secrets under `NEXT_PUBLIC_`; never reads `.env.local`.
 - Final observed checks: `npm run check` passed (ESLint, typegen/tsc, **60 test files / 573 tests** = 540 original + 33 new, production build); `npm run test:integration` 2 files / 20 scenarios passed; `npm run catalogue:validate` passed (120 restaurants, 3,000 dishes, 25 per restaurant, 111 open / 9 closed, 430 spice-zero, 875 empty-allergen); `npm run catalogue:verify` passed (all five migrations, import twice, RLS/constraints, 316 schema checks, 0 missing); `npm run eval:validate` 40/40 intents; `npm run eval:smoke` 9 simulated fixtures (4 pass, 5 intentional fail, 1 intentional error); `npm run security:scan` passed (210 files, no matches); `npm run env:check` with empty env exits 1 and lists missing names only; `git diff --check` clean.
-- Remaining hosted checks for Codex: apply migrations 2–5 (including updated revokes); run `supabase/verification/verify_schema.sql`; run `npm run env:check -- --mode production` with real shell variables; run `npm run catalogue:import -- --dry-run`, then controlled import, then `npm run catalogue:verify:hosted`; hosted auth/commerce/MCP/chat/voice/browser checks; live evaluation; secret rotation before deployment.
-- Risks: hosted schema grants/policies are verified only by the read-only SQL until Codex runs it; live Groq quality, rate limits, hosted concurrency, real microphone and speech voices remain unverified; voice throttling is per Node process.
+- Hosted setup was completed by Codex after Task 11: migrations 2–5 applied, schema verified (315 checks, 0 problems), catalogue imported and verified with zero mismatches. Task 12 then verified live auth/catalogue/MCP.
+- Risks: live Groq quality after the prompt fix, hosted concurrency, real microphone and speech voices remain unverified; voice throttling is per Node process.
+
+## Task 12 | Live integration and production hardening
+
+Status: PARTIAL — hosted Supabase and MCP verified live; live Groq rate-limited; cookie-auth browser/voice blocked.
+
+- Bugs fixed with regressions:
+  - MCP error results no longer send `structuredContent` (the official SDK client validates it against the success output schema even when `isError` is true, turning business errors into `-32602` protocol errors). `src/lib/mcp/tools.ts`; route test helper updated; new regression test for business error after `tools/list`.
+  - Groq bounded capacity retry wait raised from 5 s to 15 s (`src/lib/ai/groq.ts`) because the observed 8k TPM tier asks for ~12 s (`Retry-After: 12`). New mocked-timer regression test.
+  - Genie system prompt now built by `src/lib/chat/prompt.ts` with sanitized stored profile constraints (city, diet, allergens, default budget; never address) plus tools-first, mandatory-allergy, context-resolution, concise-format and preview-only rules; `src/lib/chat/service.ts` loads the profile server-side for every model step. 3 new prompt tests + request assertion in chat route test.
+- Hosted checks (Task 12): env readiness (all features READY; production missing only `TWIGGY_MCP_URL`); eval-token provisioning and strict validation; 401 boundaries and no cookie fallback; six-city catalogue counts (111 open) and menus matching dataset; 15 discovery flows; closed/other-city/pagination; MCP lifecycle 25/25 via official SDK client; high-value ₹2,045 two-approval flow 9/9; voice endpoint rejects missing auth and eval bearer; landing page at 6 viewports × light/dark with no overflow and 0 console errors.
+- Live Groq (12-turn cap): turn 1 gave five real Pune veg dishes ≤ ₹300 with `search_restaurants`; 8 turns hit `model_rate_limited`/`model_unavailable`; 3 turns exposed quality issues (asked about peanuts despite stored allergy, asked for known profile facts, skipped availability search). Prompt fixed; live retest pending while TPM window recovers.
+- Checks: `npm run check` (61 files / 578 tests, build OK); `test:integration` 20/20; `catalogue:validate`; `catalogue:verify` (316 schema checks); `catalogue:import -- --dry-run`; `eval:validate` 40/40; `eval:smoke` 9 simulated (4 pass / 5 intentional fail / 1 timeout); `security:scan` 212 files no matches; `git diff --check` clean.
+- Docs: created `docs/TASK-12-INTEGRATION-REPORT.md`, `docs/LIVE-TEST-MATRIX.md`; updated README, ARCHITECTURE, HOSTED-INTEGRATION, RELEASE-CHECKLIST.
+- Codex review passed 583 tests, the build and 20 integration tests. One subsequent live search returned five verified dishes. Broader reliability remains unverified. See docs/FREEBUFF-13.md for evaluation preparation and outstanding live checks.
