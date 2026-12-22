@@ -104,6 +104,13 @@ alter table public.dishes enable row level security;
 
 revoke all on table public.restaurants from public, anon, authenticated;
 revoke all on table public.dishes from public, anon, authenticated;
+
+-- The profile trigger and CHECK run with the signed-in user’s permissions.
+-- These pure validators have no table access.
+revoke all on function public.normalize_allergens(text[]) from public, anon, authenticated;
+revoke all on function public.allergens_are_valid(text[]) from public, anon, authenticated;
+grant execute on function public.normalize_allergens(text[]) to authenticated;
+grant execute on function public.allergens_are_valid(text[]) to authenticated;
 grant select on table public.restaurants to authenticated;
 grant select on table public.dishes to authenticated;
 
