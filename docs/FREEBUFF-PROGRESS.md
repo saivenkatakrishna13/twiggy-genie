@@ -4,7 +4,7 @@ Use this file for handoffs across sessions. Read docs/FREEBUFF-QUEUE.md first. K
 
 ## Resume here
 
-Tasks 01–09 passed local checks. Only the profiles migration has been verified on the hosted database. Hosted commerce, browser, live model and live 25+ evaluation checks are pending.
+Tasks 01–10 passed local checks. Only the profiles migration has been verified on the hosted database. Hosted commerce, real-browser/device, live voice, live model and live 25+ evaluation checks are pending.
 
 | Task | Status | Last check | Next action |
 | --- | --- | --- | --- |
@@ -15,6 +15,7 @@ Tasks 01–09 passed local checks. Only the profiles migration has been verified
 | 07 Genie | LOCAL PASS | npm run check; 38 focused chat tests (16 route, 20 events, 2 PGlite) | None |
 | 08 Web app | LOCAL PASS | UI, API helpers and Chrome smoke checks | Verify hosted sign-in and checkout |
 | 09 Evals and release | LOCAL PASS | npm run check (51 files / 505 tests); 40/40 intents validated; simulated smoke 9 fixtures; secret scan clean; build without .env/data | Codex: hosted checks, live 25+ eval, commits |
+| 10 Redesign, 3D, voice | LOCAL PASS (local only) | npm run check (56 files / 540 tests); Chrome screenshots with isolated mocks; eval:validate 40/40; eval:smoke 9 simulated; secret scan 199 files clean; git diff --check clean | Hosted and real-device checks |
 
 ## Per-task handoff
 
@@ -81,3 +82,26 @@ Status: LOCAL PASS.
 - Simulated boundaries: fake Supabase Auth/PostgREST HTTP, loopback real `/mcp`, scripted Groq SSE, PGlite and built-in eval fixtures. Not run: live Groq, hosted Supabase/migrations/import, hosted MCP or Inspector/third-party clients, real browser walkthrough, live 25+ evaluation, deployment.
 - Codex reran local checks and verified that resume retained all nine simulated results and rejected missing reports and mismatched targets.
 - Next action: Codex applies migrations 2–5 and imports the catalogue on hosted, verifies auth/token/chat/MCP and a real browser walkthrough, runs `npm run eval:live -- --target https://<host> --subset core28 --out eval-reports/live`, records real results, rotates secrets before deployment and submits before 27 December 11:59 PM IST while keeping the service available through 31 January.
+
+## Task 10 | Interactive storefront, chat and voice
+
+Status: LOCAL PASS (local tests, build and isolated-mock browser checks only).
+
+- Scope: app experience, tests and docs plus the narrow `POST /api/voice/transcribe` endpoint. No migration was added; migration order is unchanged. No hosted changes or deployment.
+- Dependencies and assets: `three` 0.188.0 (lazy scene chunk), `@fontsource-variable/fraunces` and `@fontsource-variable/inter` (self-hosted WOFF2). All artwork is original inline SVG/Three.js geometry; no third-party images, fonts at runtime or remote assets.
+- Files by feature:
+  - Foundation/themes: `src/app/globals.css`, `src/app/layout.tsx`, `src/lib/web/theme.ts`, `src/components/AppearanceMenu.tsx`.
+  - Artwork/3D: `src/components/Icons.tsx`, `src/components/DishArt.tsx`, `src/lib/web/dish-art.ts`, `src/lib/web/bowl-capability.ts`, `src/components/BowlArt.tsx`, `src/components/three/bowl-three.ts`.
+  - Shared UI: `src/components/ui.tsx`, `src/components/AuthIcons.tsx`.
+  - Screens: `src/components/App.tsx`, `AuthPanel.tsx`, `ProfilePanel.tsx`, `BrowsePanel.tsx`, `ChatPanel.tsx`, `ChatMessageCard.tsx`, `CartPanel.tsx`, `OrdersPanel.tsx`, `OrderTimeline.tsx`; `src/lib/web/api.ts` extended with `vegetarianOnly`, `minSpiceLevel` and `excludeAllergens` query support.
+  - Voice: `src/lib/voice/{audio,throttle,recorder,speech}.ts`, `src/components/VoiceInput.tsx`, `src/app/api/voice/transcribe/route.ts`.
+  - Tests: new `src/lib/web/theme.test.ts` (5), `src/lib/web/dish-art.test.ts` (2), `src/lib/web/bowl-capability.test.ts` (3), `src/lib/voice/voice.test.ts` (14), `src/app/api/voice/transcribe/route.test.ts` (9); updated `src/components/components.test.tsx` (16) for diet radios, empty-state starters, read-aloud control and timeline scooter position. Existing tests unchanged in intent and still passing.
+  - Docs: `README.md`, `ARCHITECTURE.md`, `docs/FREEBUFF-PROGRESS.md`.
+- Theme behaviour: `twiggy-theme` stores `light`, `dark` or `system` only; default is System. Pre-paint script in `layout.tsx` sets `data-theme` before first paint; `AppearanceMenu` uses `useSyncExternalStore` with a server snapshot to avoid hydration mismatch, listens to OS changes only in System mode, handles unavailable storage, and enables the 300 ms color transition only after an explicit choice. Forced colors and reduced motion are respected.
+- 3D behaviour: static SVG always renders first. Lazy Three.js scene is allowed only at ≥640 px, with WebGL, without reduced motion/forced colors and without `saveData`. Scene renders on demand, caps pixel ratio at 1.5, pauses offscreen/hidden, disposes all resources, supports drag/parallax/"Turn bowl" keyboard control and pointer cancellation. Chrome rendered the scene with software WebGL. Physical GPU performance remains unverified.
+- Voice limits: same-origin verified cookie session only; 3 MB cap before buffering; MIME + signature + non-empty validation; fixed Groq endpoint with `whisper-large-v3-turbo` and no language field; bounded timeout/abort; process-local sliding window 6/min per user (resets on restart, not shared across instances). Transcript requires "Add to message", appends to existing draft without sending, never counts as approval. Read-aloud is off by default and only offered on completed assistant text. No live Groq or microphone/speech API was called.
+- Checks observed: `npm run check` passed (ESLint, `next typegen` + `tsc`, **56 test files / 540 tests**, production build with `/api/voice/transcribe` route); `git diff --check` clean; `npm run eval:validate` passed (40/40 intents, no network); `npm run eval:smoke` ran 9 simulated fixtures (4 passed, 5 intentional failures, 1 intentional timeout error, 0 skipped); `npm run security:scan` passed (`199 file(s) checked, no matches`).
+- Browser/visual checks (isolated `/api/*` request mocks only at the browser boundary; app has no production mocks): headless Chrome captures inspected for signed-out 1440×900, 768×1024 and 390×844 in Saffron and Midnight; signed-in Browse, Ask Genie, Orders and Profile at 1440×900; phone Browse with bottom navigation and cart bar, cart Sheet, and phone Ask Genie. No browser console errors were recorded. Two issues found in the first pass were fixed: chat empty-state clipping behind the composer and the wrapped/cluttered phone header.
+- Not verified / remaining: real hosted sign-in and live catalogue/chat walkthrough including mid-conversation theme switch during streaming; high-value second approval in live UI; order detail with a real active order and scooter transition; live Groq transcription and real microphone; speechSynthesis on real devices; 200% zoom; full keyboard-only and screen-reader traversal; virtual keyboard overlap; production-build hydration warnings; WebGL scene visual quality and context-loss fallback in a GPU browser. No performance measurement was taken.
+- Next steps include hosted verification and real-device checks.
+- Codex verified the production build at 320×700, 768×768 and 1024×768 in Chrome with mocked API responses. The browser recorded synthetic audio, stopped tracks on navigation without uploading, and preserved the draft until explicit transcript insertion. No chat message was sent. Software WebGL exercised rotation and context loss at both larger widths.
