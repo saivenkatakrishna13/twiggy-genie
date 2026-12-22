@@ -129,6 +129,7 @@ export type FakeSupabaseOptions = {
     dishSelect: FakeHandler;
     cartMutation: FakeHandler;
     orderRpc: FakeHandler;
+    chatHistory: FakeHandler;
     adminGetUser: FakeHandler;
     adminDelete: FakeHandler;
   }>;
@@ -562,6 +563,26 @@ export function createFakeSupabase(options: FakeSupabaseOptions = {}) {
         accept.includes("application/vnd.pgrst.object+json") ? next : [next],
         { status: 200 },
       );
+    }
+
+    if (path === "/rest/v1/chat_messages" && method === "GET") {
+      if (headers.get("apikey") !== publishableKey) {
+        return Response.json(errorBody("no_authorization", "Provider diagnostic: publishable key required"), {
+          status: 401,
+        });
+      }
+      const user = resolveToken(token);
+      if (!user) {
+        return Response.json(errorBody("PGRST301", "Provider diagnostic: invalid bearer"), {
+          status: 401,
+        });
+      }
+      context.userId = user.id;
+      const override = await runOverride(overrides.chatHistory, context);
+      if (override) {
+        return override;
+      }
+      return Response.json([]);
     }
 
     if ((path === "/rest/v1/restaurants" || path === "/rest/v1/dishes") && method === "GET") {
