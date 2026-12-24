@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createOrderDetailGate, createSequenceGate } from "@/lib/web/sequence";
 import type { Order, OrderStatus, OrderSummary } from "@/lib/orders/schema";
 import {
   cancelOrder,
@@ -70,6 +71,8 @@ export function OrdersPanel({
 
   const previousStatuses = useRef<Map<string, OrderStatus>>(new Map());
   const announcedStatuses = useRef<Map<string, OrderStatus>>(new Map());
+  const listGate = useRef(createSequenceGate());
+  const detailGate = useRef(createOrderDetailGate());
 
   const announceStatus = useCallback(
     (orderId: string, restaurantName: string, status: OrderStatus, totalInr: number) => {
@@ -81,7 +84,9 @@ export function OrdersPanel({
   );
 
   const refreshList = useCallback(async () => {
+    const token = listGate.current.next();
     const result = await loadOrders();
+    if (!listGate.current.isCurrent(token)) return;
     if (!result.ok) {
       if (result.status === 401) {
         onSessionExpired();
@@ -174,13 +179,16 @@ export function OrdersPanel({
 
   const openOrder = useCallback(
     async (orderId: string) => {
+      const token = detailGate.current.select();
       setSelectedId(orderId);
       setSelected(null);
       setCancelConfirm(false);
       setActionError(null);
       setDetailError(null);
       setDetailLoading(true);
+      setCancelling(false);
       const result = await trackOrder(orderId);
+      if (!detailGate.current.isCurrent(token)) return;
       setDetailLoading(false);
       if (!result.ok) {
         if (result.status === 401) {
@@ -199,7 +207,10 @@ export function OrdersPanel({
 
   const refreshSelected = useCallback(
     async (orderId: string) => {
+      const token = detailGate.current.poll();
+      if (token === undefined) return;
       const result = await trackOrder(orderId);
+      if (!detailGate.current.isCurrent(token)) return;
       if (!result.ok) {
         if (result.status === 401) {
           onSessionExpired();
@@ -236,7 +247,7 @@ export function OrdersPanel({
 
   // Poll the open order while it is active, with the same hidden-tab pause.
   useEffect(() => {
-    if (!selectedIsActive || selectedId === null || !active) return;
+    if (!selectedIsActive || selectedId === null || !active || cancelling) return;
     let stopped = false;
     let timer: number | null = null;
     let inFlight = false;
@@ -280,14 +291,16 @@ export function OrdersPanel({
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active, refreshSelected, selectedId, selectedIsActive]);
+  }, [active, cancelling, refreshSelected, selectedId, selectedIsActive]);
 
   async function handleCancel() {
     if (!selected || cancelling) return;
+    const orderId = selected.id;
+    const token = detailGate.current.cancel();
     setCancelling(true);
     setActionError(null);
-    const orderId = selected.id;
     const result = await cancelOrder(orderId);
+    if (!detailGate.current.finishCancel(token)) return;
     setCancelling(false);
     if (!result.ok) {
       if (result.status === 401) {
