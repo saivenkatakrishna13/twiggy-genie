@@ -50,7 +50,7 @@ For the web app, create an account with your own email. There is no login bypass
 | Second approval above ₹2,000 | Working | Tested in code, and earlier against the hosted database through MCP |
 | Genie chat with live tools | Working | Suggestion, order and approval checked on the live site |
 | Gemini fallback when Groq is limited | Working | Checked with the real model in the integration harness |
-| MCP server, eight tools | Working | Official SDK client on the live endpoint; MCP Inspector not run |
+| MCP server, eight tools | Working | Official SDK client on the live endpoint; full order flow in MCP Inspector against a local server |
 | Themes, phone layout, reduced motion | Working | Landing page in Chrome from 320 to 2560 px; signed-in screens with test data |
 | Voice input and read-aloud | **Partial** | Built and tested with mocks; not tested on a real microphone |
 | Sign-up confirmation email | **Not verified** | Enabled in Supabase; the live link has not been checked end to end |
@@ -65,7 +65,11 @@ For the web app, create an account with your own email. There is no login bypass
 | Passed | **19 of 28 (67.9%)** |
 | Completed / provider rate-limit errors | 25 / 3 |
 | Diet, allergen, budget or approval violations | **0** |
+| Average MCP tool calls per case | 1.93 |
 | Latency, mean / p95 | 11.7 s / 28.3 s |
+| Estimated model cost | about $0.064 in total, $0.0023 per case |
+
+Cost is 169,454 input and 11,588 output tokens at Groq’s listed price on 25 December ($0.33 and $0.71 per million); the run itself used the free tier.
 
 The run used a local production build. Later changes to speed, prompts and fallback are **not** included in this score and have not been re-scored. Most non-quota failures were unnecessary clarifying questions. Every case and failure is in [Evaluation results](docs/EVALUATION-RESULTS.md).
 
@@ -126,7 +130,7 @@ Import the repository into Vercel, set the variables above except `SUPABASE_DB_U
 ## Quality checks
 
 ```sh
-npm run check              # lint, types, 668 tests in 68 files, production build
+npm run check              # lint, types, 671 tests in 68 files, production build
 npm run test:integration   # real route handlers, services and MCP over loopback HTTP
 npm run security:scan      # looks for secrets and prints file names only
 ```
@@ -160,6 +164,7 @@ At runtime the app uses `openai/gpt-oss-120b` on Groq for chat, `gemini-3.5-flas
 - Groq rejected `null` for optional tool arguments, which broke live chat although offline tests passed.
 - Session cookies were readable by page scripts in production until a live check found it.
 - "Add sweets" offered Rogan Josh, because no dish name contains the word "sweet".
+- Searching "biryani" returned desserts from a shop called Biryani Express. Food words now match dishes, not shop names.
 - Lower reasoning effort was faster but suggested a dish that is not in the catalogue, so it was rejected.
 
 Task briefs, reviews and test reports from development are kept in [docs/archive](docs/archive/README.md).

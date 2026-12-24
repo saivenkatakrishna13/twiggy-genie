@@ -42,7 +42,7 @@ Creates a new isolated user. No login is needed. All four fields are required an
 
 - `mode` is `add`, `swap`, `set_quantity` or `remove`.
 - Filters are `q`, `diet`, `vegetarian_only`, `exclude_allergens`, `min_price_inr`, `max_price_inr`, `min_spice_level`, `max_eta_minutes`, `lat` with `lng`, `page` and `page_size`. Search also accepts `cuisine` and `min_rating`.
-- Words such as `sweets`, `dessert` or `mithai` in `q` match dessert restaurants.
+- Words such as `sweets`, `dessert` or `mithai` in `q` match dessert restaurants. Food words such as `biryani` match dishes, never restaurant names.
 - Successful calls return `structuredContent`. Failures return `isError: true` with a JSON `error` containing a stable `code` and a safe `message`.
 
 **Try it with MCP Inspector.** Run `npx @modelcontextprotocol/inspector`, choose *Streamable HTTP*, enter the `/mcp` URL and add the header `Authorization: Bearer <token>`. For example, call `get_menu` with `{"restaurant_id":"R001"}`, then `add_to_cart` with `{"dish_id":"D0001"}`. A dish that conflicts with the token's profile is refused.

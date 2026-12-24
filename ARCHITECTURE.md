@@ -177,6 +177,7 @@ erDiagram
 | Groq limited, slow or down | Gemini takes over the turn, if nothing has been shown yet |
 | Failure after text has started | One error notice; the turn is not silently restarted |
 | Requested food cannot be added | The server refuses to preview the unchanged cart, so the agent must explain |
+| Requested dish does not exist | The server states the substitution before asking for approval |
 | Customer only asked for ideas | The server blocks cart changes, whichever model answers |
 
 Limits per chat turn: 60 s in total, 40 s per model call, 15 s per tool call, 6 model steps, and 12 past messages within 6,000 characters.

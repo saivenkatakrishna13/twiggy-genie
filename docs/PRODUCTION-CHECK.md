@@ -68,7 +68,7 @@ Released on 25 December. After each release, the public pages, access guards and
 - Sign-up form and email confirmation link.
 - Second approval above ₹2,000.
 - The Orders page cancel button.
-- MCP Inspector or a third-party MCP client. The check above used the official SDK.
+- MCP Inspector on the live endpoint. On 25 December it completed the full flow against a local server with the official dataset: eight tools with input and output schemas, menu, cart, preview, order, tracking and cancellation, and refusal of invented and reused confirmation IDs, a peanut dish and a closed restaurant.
 - The live evaluation set. The recorded `core28` run used a local production build.
 - Voice on a real device, screen readers and phone keyboard overlap.
 - Rotation of credentials shared during development.
