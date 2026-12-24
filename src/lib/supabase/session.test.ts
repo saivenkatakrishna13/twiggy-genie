@@ -6,11 +6,15 @@ import { createRouteClient } from "./server";
 
 // Use the actual SSR client. Only the Next cookie jar and remote Auth server are simulated.
 const jar = vi.hoisted(() => new Map<string, string>());
+const written = vi.hoisted((): { httpOnly?: boolean; secure?: boolean; sameSite?: unknown }[] => []);
+const requestHeaders = vi.hoisted(() => new Map<string, string>());
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
+  headers: async () => ({ get: (name: string) => requestHeaders.get(name) ?? null }),
   cookies: async () => ({
     getAll: () => Array.from(jar, ([name, value]) => ({ name, value })),
-    set(name: string, value: string, options: { maxAge?: number }) {
+    set(name: string, value: string, options: { maxAge?: number; httpOnly?: boolean; secure?: boolean; sameSite?: unknown }) {
+      written.push(options);
       if (options.maxAge === 0) jar.delete(name);
       else jar.set(name, value);
     },
@@ -19,6 +23,8 @@ vi.mock("next/headers", () => ({
 
 afterEach(() => {
   jar.clear();
+  written.length = 0;
+  requestHeaders.clear();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -59,4 +65,28 @@ it("persists login, refreshes an expiring cookie, verifies identity and clears l
   expect(calls).toContain("/auth/v1/logout?scope=local");
   expect(jar.size).toBe(0);
   expect((await requireUser(await createRouteClient())).ok).toBe(false);
+});
+
+it.each([
+  { proto: "https", secure: true },
+  { proto: "http", secure: false },
+])("writes session cookies hidden from scripts, with secure=$secure over $proto", async ({ proto, secure }) => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://test.supabase.co");
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+  requestHeaders.set("x-forwarded-proto", proto);
+  vi.stubGlobal("fetch", async () => Response.json({
+    user: { id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", email: "user@example.test" },
+    token_type: "bearer", refresh_token: "fake-refresh", access_token: "fake-access", expires_in: 3600,
+  }));
+
+  const response = await login(new Request(`${proto}://twiggy.example/api/auth/login`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "user@example.test", password: "test-password" }),
+  }));
+
+  expect(response.status).toBe(200);
+  expect(written.length).toBeGreaterThan(0);
+  for (const options of written) {
+    expect(options).toMatchObject({ httpOnly: true, secure, sameSite: "lax" });
+  }
 });
