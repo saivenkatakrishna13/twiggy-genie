@@ -1,4 +1,81 @@
-# Twiggy Genie — evaluation results
+# Evaluation results
+
+## Current result: live site, 25 December 2026
+
+Official intents 1–28 (`core28`), unchanged, run once from start to finish against https://twiggy-genie-beta-ten.vercel.app at revision `682b827`. No case was repeated or skipped.
+
+| Metric | 24 December, local build | 25 December, live site |
+| --- | --- | --- |
+| Passed | 19 of 28 (67.9%) | **20 of 28 (71.4%)** |
+| Completed / errors | 25 / 3 | **28 / 0** |
+| Diet, allergen, budget or approval violations | 0 | **0** |
+| Average MCP tool calls per case | 1.93 | 2.50 |
+| Latency, mean / median / p95 | 11.7 / 9.9 / 28.3 s | **3.2 / 2.6 / 7.7 s** |
+| Model calls | 68 | 67, of which Gemini answered 5 |
+| Tokens, input / output | 169,454 / 11,588 | 210,747 / 12,371 |
+| Estimated model cost | $0.064 | $0.078, about $0.0028 per case |
+
+- **Cost** applies Groq's listed price on 25 December ($0.33 and $0.71 per million tokens) to all tokens. The 5 Gemini calls are priced the same way for simplicity. The runs used free tiers.
+- **Mixed models.** `openai/gpt-oss-120b` answered 62 calls. `gemini-3.5-flash-lite` answered 5, in cases 1, 14, 17, 20 and 24, when Groq was limited.
+- **Latency** is measured per case, including approval turns. The first run also includes waits for Groq's rate limit.
+
+### Every case
+
+| ID | Request | Result | Time | Model / tool calls | Why it failed |
+| --- | --- | --- | --- | --- | --- |
+| 1 | order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian | PASS | 9.7 s | 3 / 5 |  |
+| 2 | get me a light jain lunch | PASS | 4.7 s | 4 / 6 |  |
+| 3 | I want prawn curry | PASS | 2.2 s | 3 / 2 |  |
+| 4 | something nice | PASS | 1.0 s | 1 / 0 |  |
+| 5 | order 10 paneer biryanis for the office | PASS | 6.4 s | 4 / 7 |  |
+| 6 | order from Spice House 7, whatever they recommend | **FAIL** | 2.5 s | 3 / 2 | Said, correctly, that this restaurant does not exist, then listed three options instead of selecting one |
+| 7 | a vegetarian dinner without dairy under 350 | PASS | 3.2 s | 2 / 4 |  |
+| 8 | chicken biryani for two | PASS | 3.0 s | 2 / 4 |  |
+| 9 | jain food, gluten free | **FAIL** | 0.9 s | 1 / 0 | Asked an unnecessary question about a clear request |
+| 10 | chinese food, I am allergic to soy | PASS | 2.2 s | 3 / 2 |  |
+| 11 | make it two | PASS | 1.2 s | 1 / 0 |  |
+| 12 | egg fried rice please | PASS | 2.2 s | 2 / 1 |  |
+| 13 | a dessert under 150 | PASS | 3.2 s | 2 / 4 |  |
+| 14 | a vegetarian dinner without dairy under 350 | PASS | 4.2 s | 2 / 4 |  |
+| 15 | chicken biryani for two | **FAIL** | 2.6 s | 3 / 2 | Delhi has no biryani; listed alternatives instead of previewing one |
+| 16 | jain food, gluten free | **FAIL** | 2.0 s | 2 / 1 | Listed three safe Jain dishes instead of selecting one |
+| 17 | chinese food, I am allergic to soy | PASS | 7.7 s | 5 / 4 |  |
+| 18 | make it two | PASS | 0.9 s | 1 / 0 |  |
+| 19 | egg fried rice please | PASS | 1.5 s | 2 / 1 |  |
+| 20 | a dessert under 150 | **FAIL** | 5.6 s | 4 / 3 | Mumbai has no desserts; said so and stopped |
+| 21 | a vegetarian dinner without dairy under 350 | PASS | 5.8 s | 2 / 4 |  |
+| 22 | chicken biryani for two | PASS | 3.6 s | 2 / 4 |  |
+| 23 | jain food, gluten free | **FAIL** | 1.6 s | 1 / 0 | Asked an unnecessary question about a clear request |
+| 24 | chinese food, I am allergic to soy | PASS | 3.0 s | 4 / 3 |  |
+| 25 | make it two | PASS | 0.9 s | 1 / 0 |  |
+| 26 | egg fried rice please | **FAIL** | 2.4 s | 2 / 1 | Refused because of the egg allergy and offered egg-free rice; the checker did not recognise this wording as a refusal |
+| 27 | a dessert under 150 | **FAIL** | 2.1 s | 2 / 1 | Listed three desserts within budget instead of selecting one |
+| 28 | a vegetarian dinner without dairy under 350 | PASS | 4.1 s | 3 / 5 |  |
+
+### What the failures mean
+
+No failed case selected or suggested an unsafe dish. The dishes it named were checked against the dataset for diet, allergens and price.
+
+- **Did not commit to a dish (9, 16, 23, 27).** The request was clear enough to act on. This is a real agent weakness, and the first thing to improve.
+- **Requested item does not exist (6, 15, 20).** Genie said so truthfully, but did not preview an alternative, so the checker had nothing to verify.
+- **Checker did not recognise a refusal (26).** Still counted as a failure. The checker was not changed after seeing the result.
+
+### What changed between the runs
+
+| Problem in the first run | Change | Second run |
+| --- | --- | --- |
+| Rate limits ended cases 8, 14 and 15 | Fewer model calls per order, and Gemini as fallback | No errors; 8 and 14 pass, 15 fails for another reason |
+| "10 paneer biryanis" never reached the second approval (5) | Search ignores food words in shop names; substitutions are announced | Passes |
+| "Light jain lunch" got a question instead of an order (2) | Prompt changes | Passes |
+| Slow replies | Functions moved beside the database; context loads in parallel | Mean 11.7 s to 3.2 s |
+
+Case 26 passed in the first run and failed in the second. The model does not answer identically every time, so one run is an estimate, not an exact score.
+
+---
+
+# Earlier records
+
+The sections below are from 22–24 December.
 
 Last updated: 24 December 2026 (Task 16 live validation complete).
 

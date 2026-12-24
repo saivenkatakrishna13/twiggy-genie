@@ -56,21 +56,22 @@ Session cookies were readable by page scripts and lacked the `Secure` flag. `e7b
 
 ## Changes since that run
 
-Released on 25 December. After each release, the public pages, access guards and sign-in endpoint were checked on the live site. The chat changes were tested in code and by replaying conversations with real models against the official Bengaluru menus, **not** by a signed-in session on the live site.
+Released on 25 December. After each release, the public pages, access guards and sign-in endpoint were checked on the live site. The chat changes were tested in code and by replaying conversations with real models against the official Bengaluru menus, and then by the live evaluation below.
 
 - New landing page with sign-in in a side panel. Checked on the live site at desktop and phone sizes.
 - Functions moved to Frankfurt, next to the database. Extra time per database trip fell from about 470 ms to about 50 ms.
 - Gemini answers when Groq is limited or unavailable.
 - "Sweets" and similar words find desserts, unavailable additions are explained, and suggestions cannot change the cart.
+- Two judge accounts sign in, browse, survive a refresh and sign out on the live site.
+- The owner confirmed English voice input on the live site with a real microphone.
+- The official evaluation ran on the live site: 28 cases, 20 passed, no violations. Case 5 reached the second approval above ₹2,000. See [Evaluation results](EVALUATION-RESULTS.md).
 
 ## Not verified on the deployed origin
 
 - Sign-up form and email confirmation link.
-- Second approval above ₹2,000.
 - The Orders page cancel button.
 - MCP Inspector on the live endpoint. On 25 December it completed the full flow against a local server with the official dataset: eight tools with input and output schemas, menu, cart, preview, order, tracking and cancellation, and refusal of invented and reused confirmation IDs, a peanut dish and a closed restaurant.
-- The live evaluation set. The recorded `core28` run used a local production build.
-- Voice on a real device, screen readers and phone keyboard overlap.
+- Hinglish voice input, read-aloud on a real device, screen readers and phone keyboard overlap.
 - Rotation of credentials shared during development.
 
 The site has no favicon, so browsers log one harmless 404 for `/favicon.ico`.

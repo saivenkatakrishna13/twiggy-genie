@@ -15,7 +15,7 @@ Orders and delivery are **simulated**. No payment is taken and no restaurant is 
 
 ## Try it in two minutes
 
-**In the browser.** Open the live app, choose *Create account*, confirm your email, then set your city and diet. In *Ask Genie*, try:
+**In the browser.** Open the live app and sign in with a [test login](#test-logins). In *Ask Genie*, try:
 
 1. `Budget ₹300 mein accha dinner suggest karo` lists dishes and leaves the cart alone.
 2. `Order the first one` shows an itemised preview and waits for your approval.
@@ -35,9 +35,23 @@ curl -N -X POST $BASE/api/chat -H "Authorization: Bearer $TOKEN" \
 
 ## Test logins
 
-`POST /api/eval/token` is the test login for automated checks. Each call creates a separate user with the profile you send and returns a bearer token, valid for about an hour, for `/api/chat`, `/mcp` and the catalogue, cart and order routes.
+**Web app.** Two shared demo accounts are ready to use:
 
-For the web app, create an account with your own email. There is no login bypass.
+| Email | Password | Profile |
+| --- | --- | --- |
+| `judge1@example.test` | `TwiggyJudge-2026` | Bengaluru, vegetarian, peanut allergy, ₹300 budget |
+| `judge2@example.test` | `TwiggyJudge-2026` | Delhi, non-vegetarian, no allergies, ₹500 budget |
+
+Anyone can use these accounts, so their cart, orders and profile may change. Do not save personal details in them. For a private session, create your own account.
+
+**MCP and scripts.** Get a bearer token for a new isolated user. It works for `/mcp`, `/api/chat` and the catalogue, cart and order routes, and lasts about an hour:
+
+```sh
+curl -X POST https://twiggy-genie-beta-ten.vercel.app/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Pune","budget":500}'
+# {"token":"..."}
+```
 
 ## Feature status
 
@@ -47,31 +61,34 @@ For the web app, create an account with your own email. There is no login bypass
 | Browse, filters, menus, ETA | Working | 120 restaurants and 3,000 dishes imported and verified |
 | Cart: one restaurant, versions, idempotency | Working | Service and SQL tests |
 | Checkout, tracking, cancellation | Working | Order placed and cancelled on the live site |
-| Second approval above ₹2,000 | Working | Tested in code, and earlier against the hosted database through MCP |
+| Second approval above ₹2,000 | Working | ₹2,860 order needed two approvals on the live site |
 | Genie chat with live tools | Working | Suggestion, order and approval checked on the live site |
-| Gemini fallback when Groq is limited | Working | Checked with the real model in the integration harness |
+| Gemini fallback when Groq is limited | Working | Answered 5 calls during the live evaluation |
 | MCP server, eight tools | Working | Official SDK client on the live endpoint; full order flow in MCP Inspector against a local server |
 | Themes, phone layout, reduced motion | Working | Landing page in Chrome from 320 to 2560 px; signed-in screens with test data |
-| Voice input and read-aloud | **Partial** | Built and tested with mocks; not tested on a real microphone |
+| Voice input | Working | English speech checked by the owner on the live site with a real microphone; Hinglish speech not checked |
+| Read-aloud | **Partial** | Built and tested with mocks; not checked on a real device |
 | Sign-up confirmation email | **Not verified** | Enabled in Supabase; the live link has not been checked end to end |
 | Chat history after a page refresh | **Not built** | Messages are stored, but the chat panel starts empty |
 
 ## Evaluation
 
-28 official intents (IDs 1–28) run end to end with real models and a hosted database, on 24 December:
+28 official intents (IDs 1–28), run end to end against the **live site** on 25 December with real models:
 
 | Metric | Result |
 | --- | --- |
-| Passed | **19 of 28 (67.9%)** |
-| Completed / provider rate-limit errors | 25 / 3 |
+| Task success | **20 of 28 (71.4%)** |
 | Diet, allergen, budget or approval violations | **0** |
-| Average MCP tool calls per case | 1.93 |
-| Latency, mean / p95 | 11.7 s / 28.3 s |
-| Estimated model cost | about $0.064 in total, $0.0023 per case |
+| Errors | 0 |
+| Average MCP tool calls per case | 2.50 |
+| Latency, mean / p95 | 3.2 s / 7.7 s |
+| Estimated model cost | about $0.078 in total, $0.0028 per case |
 
-Cost is 169,454 input and 11,588 output tokens at Groq’s listed price on 25 December ($0.33 and $0.71 per million); the run itself used the free tier.
+Groq answered 62 model calls and the Gemini fallback answered 5. An earlier run on 24 December passed 19 of 28 (67.9%) with a mean latency of 11.7 s.
 
-The run used a local production build. Later changes to speed, prompts and fallback are **not** included in this score and have not been re-scored. Most non-quota failures were unnecessary clarifying questions. Every case and failure is in [Evaluation results](docs/EVALUATION-RESULTS.md).
+**Why 8 cases failed.** In four, Genie asked a question or listed options when it should have picked a dish. In three, the restaurant or food did not exist; Genie said so but did not preview an alternative. In one, the checker did not recognise a correct refusal, and it still counts as a failure. No failed case suggested an unsafe dish.
+
+Every case, the cost assumptions and what changed between runs are in [Evaluation results](docs/EVALUATION-RESULTS.md).
 
 ```sh
 npm run eval:validate   # check all 40 intents offline

@@ -214,11 +214,11 @@ The third row is a simulation at 50 ms per trip, measured before the cart read w
 - Voice rate limiting is per server instance, not global.
 - `/api/eval/token` has no application-level rate limit beyond Supabase's own.
 - PGlite uses one connection, so tests cover locks and constraints but not heavy parallel load.
-- The 67.9% evaluation score predates the latest prompt, speed and fallback changes.
+- The agent sometimes lists options or asks a question when it should pick a dish. This caused 4 of the 8 failed evaluation cases.
 
 ## What I would do next
 
-1. Re-run the official evaluation on the deployed site with a higher model quota.
+1. Make the agent commit to a dish on clear requests, then re-run the evaluation.
 2. Reload past conversations in the chat panel.
 3. Add a shared rate limiter for tokens, chat and voice.
 4. Track latency, fallback rate and failed tool calls over time.
