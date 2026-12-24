@@ -1,8 +1,8 @@
 # Task 17 production deployment check
 
-Date: 24 December 2026. Target: https://twiggy-genie-beta-ten.vercel.app. Application revision: `a6afdfa`.
+Date: 24 December 2026. Target: https://twiggy-genie-beta-ten.vercel.app. Initial application revision: `a6afdfa`; cookie fix: `e7b2bce`.
 
-These checks were signed out. They created no account, called no AI model, wrote no cart or order and used no real credentials. Signed-in behavior on the deployed origin is **not** covered here.
+The first two sections were checked signed out, with no account, model call, cart or order. The signed-in run is recorded separately below.
 
 ## Deployed revision
 
@@ -32,14 +32,36 @@ Vercel documents a 300 s default function duration with fluid compute, which is 
 
 `npm run check` (66 files / 631 tests, lint, types, production build), `test:integration` 20/20, `catalogue:validate`, `catalogue:verify` (316 schema checks), `eval:validate` 40/40, `security:scan` and `git diff --check` all passed.
 
+## Signed-in production run
+
+The owner approved one test account, up to three Genie messages and one simulated order. All of it ran on the deployed origin in Chrome with a new profile. The account came from the public evaluation token route.
+
+| Check | Result |
+| --- | --- |
+| `POST /api/eval/token` | 200 with only `token`; one account created |
+| Authenticated `GET` and `DELETE /mcp` | 405 with `Allow: POST` |
+| MCP SDK client | Listed all eight tools; `search_restaurants` and `view_cart` succeeded |
+| Sign in, refresh, sign out | Session survived refresh; sign-out removed the cookies and profile returned 401 |
+| Genie: `Budget ₹300 mein accha dinner suggest karo` | Three vegetarian dishes at ₹286 without the profile's peanut allergen, matching the official dataset; cart unchanged; 5.9 s, 7,040 tokens |
+| Genie: `Order 1 Idli Sambar from Chaat Hub 1 for me` | Cart and ₹286 preview with an approval question; no order existed before approval; 13.5 s, 8,667 tokens |
+| Approval button | One order placed for ₹286 without a model call |
+| Cancellation | Cancelled within the allowed window through the signed-in API, not the Orders page button; still cancelled after refresh |
+| Orders page | Cancelled order and timeline shown, no cancel button, no overflow at 360 px |
+
+One page load timed out before the second message was sent. The next six health checks passed and the cause was not established. No message or order was repeated.
+
+### Defect found and fixed
+
+Session cookies were readable by page scripts and lacked the `Secure` flag. `e7b2bce` sets `HttpOnly` always and `Secure` for HTTPS requests, with regression tests (66 files / 633 tests). A repeat sign-in on the deployed fix confirmed both flags, refresh persistence, protected reads and sign-out.
+
 ## Not verified on the deployed origin
 
-- Sign-up, email confirmation link, sign-in, session refresh and sign-out.
-- Hosted catalogue, cart, preview, order, tracking and cancellation while signed in.
-- A Genie reply. This is the check that proves `GROQ_API_KEY` and `TWIGGY_MCP_URL` are correct in Vercel; the signed-out checks above cannot.
-- Evaluation token creation, which proves `SUPABASE_SECRET_KEY` is set.
-- Authenticated `/mcp` with MCP Inspector or another independent client.
+- Sign-up form and email confirmation link.
+- Second approval above ₹2,000.
+- The Orders page cancel button.
+- MCP Inspector or a third-party MCP client. The check above used the official SDK.
+- The live evaluation set. The recorded `core28` run used a local production build.
 - Voice on a real device, screen readers and phone keyboard overlap.
 - Rotation of credentials shared during development.
 
-Follow section 7 of the [release checklist](RELEASE-CHECKLIST.md) for the signed-in walkthrough.
+The site has no favicon, so browsers log one harmless 404 for `/favicon.ico`.

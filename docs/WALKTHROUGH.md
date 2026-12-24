@@ -46,7 +46,7 @@ Use this outline to explain the project in about 20 minutes. Reference real file
 
 ## 17–20 min | What remains and trade-offs
 
-- Done: hosted migrations and catalogue import, live `core28` evaluation (19/28) and a signed-in browser journey on a local production build, and deployment to Vercel. Pending: signed-in journey and live Genie reply on the deployed origin, and an MCP Inspector/third-party client. See `docs/TASK-17-PRODUCTION-CHECK.md`. Do not present simulated results as live.
+- Done: hosted migrations and catalogue import, live `core28` evaluation (19/28) and a signed-in browser journey on a local production build, deployment to Vercel, and a signed-in Genie order and cancellation on the deployed origin. Pending there: email confirmation, second approval above ₹2,000 and an MCP Inspector/third-party client. See `docs/TASK-17-PRODUCTION-CHECK.md`. Do not present simulated results as live.
 - Trade-offs: city centroid is approximate, not an address; straight-line distance at fixed 20 km/h; bounded city catalogue query; single-connection PGlite tests simulate concurrency with locks/unique constraints rather than parallel load; public `/api/eval/token` depends on Supabase quotas; delivery is simulated.
 - Bonus: Hinglish sample prompts such as `Budget ₹300 mein accha dinner suggest karo` are sent as ordinary chat text with the same server safety/pricing checks. Plumbing is verified offline; live Hinglish/multilingual model quality was not run. Voice input and read-aloud exist from Task 10 and are verified with mocks (transcript stays editable, no auto-send); real microphone, live transcription and device speech voices are not yet tested.
 - Next steps for Codex: see `docs/RELEASE-CHECKLIST.md` for migrations, Vercel settings, secret rotation, Incognito walkthrough, MCP/live-eval checks and deadlines (submission 27 December 11:59 PM IST; availability through 31 January).
@@ -57,7 +57,7 @@ Use only if they still match verified behavior at submission time. Line 3 report
 
 1. Twiggy Genie is a diet- and allergy-safe food-ordering agent for six Indian cities, with eight authenticated MCP tools and a streaming Genie chat built on Next.js, Supabase and Groq.
 2. Safety, pricing, cart rules and two-step confirmation are enforced in code and PostgreSQL rather than in prompts, so neither the model nor the UI can skip them.
-3. In a live run of 28 official intents with hosted Supabase and Groq, 25 completed and 19 passed (19/28, 67.9%), with 3 provider rate-limit errors and no recorded diet, allergen, budget or confirmation violations; 631 automated tests pass and the app is live at https://twiggy-genie-beta-ten.vercel.app.
+3. In a live run of 28 official intents with hosted Supabase and Groq, 25 completed and 19 passed (19/28, 67.9%), with 3 provider rate-limit errors and no recorded diet, allergen, budget or confirmation violations; 633 automated tests pass and the app is live at https://twiggy-genie-beta-ten.vercel.app.
 
 (Keep the denominator and any errors visible if these numbers change. Do not submit these lines without checking they are still true.)
 
