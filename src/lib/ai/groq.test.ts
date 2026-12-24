@@ -77,7 +77,7 @@ it.each([[401, "0", 1], [429, "60", 1], [429, "0", 3], [498, "0", 3]])(
   },
 );
 
-it("waits for a Groq Retry-After within the 15 second capacity budget", async () => {
+it("waits for a Groq Retry-After within the 30 second capacity budget", async () => {
   send.mockResolvedValueOnce(rejected(429, "12")).mockResolvedValueOnce(
     Response.json({
       choices: [{ index: 0, message: { role: "assistant", content: "Dal" }, finish_reason: "stop" }],
@@ -85,6 +85,17 @@ it("waits for a Groq Retry-After within the 15 second capacity budget", async ()
   );
   expect((await generateText(request())).text).toBe("Dal");
   expect(sleepState.calls).toEqual([12_000]);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("waits for the 26 second Retry-After that failed the Task 16 live run", async () => {
+  send.mockResolvedValueOnce(rejected(429, "26")).mockResolvedValueOnce(
+    Response.json({
+      choices: [{ index: 0, message: { role: "assistant", content: "Dal" }, finish_reason: "stop" }],
+    }),
+  );
+  expect((await generateText(request())).text).toBe("Dal");
+  expect(sleepState.calls).toEqual([26_000]);
   expect(send).toHaveBeenCalledTimes(2);
 });
 
