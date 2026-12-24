@@ -1,4 +1,4 @@
-# Task 17 production deployment check
+# Production check
 
 Date: 24 December 2026. Target: https://twiggy-genie-beta-ten.vercel.app. Initial application revision: `a6afdfa`; cookie fix: `e7b2bce`.
 
@@ -53,6 +53,15 @@ One page load timed out before the second message was sent. The next six health 
 ### Defect found and fixed
 
 Session cookies were readable by page scripts and lacked the `Secure` flag. `e7b2bce` sets `HttpOnly` always and `Secure` for HTTPS requests, with regression tests (66 files / 633 tests). A repeat sign-in on the deployed fix confirmed both flags, refresh persistence, protected reads and sign-out.
+
+## Changes since that run
+
+Released on 25 December. After each release, the public pages, access guards and sign-in endpoint were checked on the live site. The chat changes were tested in code and by replaying conversations with real models against the official Bengaluru menus, **not** by a signed-in session on the live site.
+
+- New landing page with sign-in in a side panel. Checked on the live site at desktop and phone sizes.
+- Functions moved to Frankfurt, next to the database. Extra time per database trip fell from about 470 ms to about 50 ms.
+- Gemini answers when Groq is limited or unavailable.
+- "Sweets" and similar words find desserts, unavailable additions are explained, and suggestions cannot change the cart.
 
 ## Not verified on the deployed origin
 

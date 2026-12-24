@@ -1,6 +1,6 @@
 # Task 14 production readiness review
 
-> **Update, 24 December 2026:** the app is now deployed and live evaluation has run. Current status is in the [Task 17 production check](TASK-17-PRODUCTION-CHECK.md) and [evaluation results](EVALUATION-RESULTS.md). The sections below record the state before deployment.
+> **Update, 24 December 2026:** the app is now deployed and live evaluation has run. Current status is in the [Task 17 production check](../PRODUCTION-CHECK.md) and [evaluation results](../EVALUATION-RESULTS.md). The sections below record the state before deployment.
 
 This review prepares the existing Next.js app for a later Vercel deployment. Nothing was deployed, committed or pushed. The deployment itself remains a Codex step.
 
