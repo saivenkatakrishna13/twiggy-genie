@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/fraunces";
 import "@fontsource-variable/inter";
+import "@fontsource/league-gothic/latin-400.css";
 import "./globals.css";
 import { THEME_INIT_SCRIPT } from "@/lib/web/theme";
 

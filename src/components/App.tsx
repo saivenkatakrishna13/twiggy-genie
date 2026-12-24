@@ -17,7 +17,7 @@ import { newClientId } from "@/lib/web/chat-state";
 import { dietLabel, formatInr, orderStatusLabel } from "@/lib/web/format";
 import { AuthPanel } from "@/components/AuthPanel";
 import { AppearanceMenu } from "@/components/AppearanceMenu";
-import { BowlArt } from "@/components/BowlArt";
+import { HeroStage } from "@/components/HeroStage";
 import { BrowsePanel } from "@/components/BrowsePanel";
 import { CartPanel } from "@/components/CartPanel";
 import { ChatPanel } from "@/components/ChatPanel";
@@ -92,6 +92,7 @@ export function App() {
   const [orderUpdates, setOrderUpdates] = useState<OrderStatusUpdate[]>([]);
   const [ordersRefreshKey, setOrdersRefreshKey] = useState(0);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "signup" | null>(null);
   const [chatDraftRequest, setChatDraftRequest] = useState<{ text: string; nonce: number } | null>(
     null,
   );
@@ -140,6 +141,7 @@ export function App() {
     setChatDraftRequest(null);
     setOrderUpdates([]);
     setSessionNotice("Your session ended. Sign in again to continue.");
+    setAuthMode("login");
     announce("Your session ended. Sign in again.");
   }, [announce, invalidateSessionWork]);
 
@@ -180,6 +182,7 @@ export function App() {
       if (next.status === "signed_in") {
         setSession(next);
         setSessionNotice(null);
+        setAuthMode(null);
         setBanner(null);
         if (next.profile) {
           void refreshCart();
@@ -409,7 +412,10 @@ export function App() {
     setTab("chat");
   }
 
+  const closeAuth = useCallback(() => setAuthMode(null), []);
+
   const signedIn = session.status === "signed_in";
+  const onStage = session.status === "signed_out";
   const profile = session.status === "signed_in" ? session.profile : null;
   const browseKey = profile
     ? `${profile.updatedAt}-${profile.city ?? ""}-${profile.diet ?? ""}-${profile.defaultBudgetInr ?? ""}-${profile.allergens.join(",")}`
@@ -425,15 +431,25 @@ export function App() {
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b border-line bg-canvas/92 backdrop-blur-md">
-        <div className="mx-auto flex h-[68px] max-w-[1320px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+      <header
+        className={
+          onStage
+            ? "absolute inset-x-0 top-0 z-40"
+            : "sticky top-0 z-40 border-b border-line bg-canvas/92 backdrop-blur-md"
+        }
+      >
+        <div
+          className={`mx-auto flex h-[68px] items-center justify-between gap-3 ${
+            onStage ? "px-[max(22px,4vw)]" : "max-w-[1320px] px-4 sm:px-6 lg:px-8"
+          }`}
+        >
           {profile && tab === "chat" ? (
             <button type="button" aria-label="Back to Browse" onClick={() => setTab("browse")}
               className="inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-ink md:hidden">
               <ChevronLeftIcon /> Browse
             </button>
           ) : null}
-          <div className={`min-w-0 items-center gap-2.5 ${profile && tab === "chat" ? "hidden md:flex" : "flex"}`}>
+          <div className={`min-w-0 items-center gap-2.5 ${profile && tab === "chat" ? "hidden md:flex" : "flex"} ${onStage ? "on-stage" : ""}`}>
             <BowlMark className="h-9 w-9 shrink-0" />
             <div className="min-w-0 leading-none">
               <p className="whitespace-nowrap font-display text-[17px] font-semibold tracking-tight text-ink sm:text-[19px]">
@@ -513,7 +529,7 @@ export function App() {
       </div>
 
       {banner ? (
-        <div className="mx-auto max-w-[1320px] px-4 pt-4 sm:px-6 lg:px-8">
+        <div className={`mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8 ${onStage ? "pt-20" : "pt-4"}`}>
           <StatusNotice tone={banner.tone === "error" ? "error" : "info"} className="flex items-start justify-between gap-3">
             <p className="font-semibold">{banner.text}</p>
             <button
@@ -567,60 +583,28 @@ export function App() {
       ) : null}
 
       {session.status === "signed_out" ? (
-        <main
-          id="main-content"
-          className="mx-auto max-w-[1200px] px-4 pb-12 pt-4 sm:px-6 lg:px-8 lg:pb-16 lg:pt-6"
-        >
-          <div className="grid items-center gap-6 lg:grid-cols-[minmax(0,1.12fr)_minmax(360px,0.88fr)] lg:gap-12">
-            <section aria-labelledby="signed-out-heading" className="min-w-0">
-              <BowlArt
-                className="mx-auto w-full max-w-[560px] lg:mx-0"
-                label="Twiggy Genie serving bowl"
-              />
-              <div className="mt-1 sm:mt-2 lg:mt-3">
-                <p className="text-xs font-bold uppercase tracking-[0.18em] text-success">
-                  Twiggy Genie · Food, sorted
-                </p>
-                <h1
-                  id="signed-out-heading"
-                  className="mt-2 font-display text-[40px] font-semibold leading-[1.02] tracking-[-0.02em] text-ink sm:text-[52px] lg:text-[64px]"
-                >
-                  What are you
-                  <br className="hidden sm:block" /> craving?
-                </h1>
-                <p className="mt-3 max-w-lg text-[15px] leading-relaxed text-secondary sm:text-base">
-                  Tell Genie your diet, allergies and budget. It finds food that fits you from real menus, checks every total and asks before placing an order.
-                </p>
-                <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-secondary">
-                  <li className="flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-success" />
-                    Vegetarian, Jain, egg or non-veg
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-action" />
-                    Peanut and tree nut kept separate
-                  </li>
-                  <li className="flex items-center gap-1.5">
-                    <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-accent" />
-                    Clear approval before every order
-                  </li>
-                </ul>
+        <main id="main-content">
+          <HeroStage
+            paused={authMode !== null}
+            onSignIn={() => setAuthMode("login")}
+            onCreateAccount={() => setAuthMode("signup")}
+          />
+          <Sheet open={authMode !== null} onClose={closeAuth} title="Your account">
+            {sessionNotice ? (
+              <div className="mb-4">
+                <StatusNotice tone="warning">{sessionNotice}</StatusNotice>
               </div>
-            </section>
-
-            <div className="min-w-0 lg:max-w-[420px] lg:justify-self-end">
-              {sessionNotice ? (
-                <div className="mb-4">
-                  <StatusNotice tone="warning">{sessionNotice}</StatusNotice>
-                </div>
-              ) : null}
+            ) : null}
+            <div className="[&>section]:border-0 [&>section]:p-0 [&>section]:shadow-none">
               <AuthPanel
+                key={authMode}
+                initialMode={authMode ?? "login"}
                 onAuthenticated={async () => {
                   await recoverSession("Signed in.");
                 }}
               />
             </div>
-          </div>
+          </Sheet>
         </main>
       ) : null}
 

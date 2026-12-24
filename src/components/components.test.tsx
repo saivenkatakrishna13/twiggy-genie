@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CartView } from "@/lib/cart/schema";
@@ -9,6 +10,7 @@ import { BrowsePanel } from "./BrowsePanel";
 import { CartPanel } from "./CartPanel";
 import { ChatMessageCard } from "./ChatMessageCard";
 import { ChatPanel } from "./ChatPanel";
+import { HeroStage } from "./HeroStage";
 import { OrderTimeline, timelineFromEvent } from "./OrderTimeline";
 import { OrdersPanel } from "./OrdersPanel";
 import { ProfilePanel } from "./ProfilePanel";
@@ -135,6 +137,28 @@ const assistantMessage: ChatMessage = {
   retryable: false,
   usage: null,
 };
+
+describe("HeroStage", () => {
+  it("offers both account actions, a pause control and only one announced headline", () => {
+    const html = renderToStaticMarkup(<HeroStage onSignIn={noop} onCreateAccount={noop} />);
+    expect(html).toContain("What are you craving?");
+    expect(html.match(/<h1/g)).toHaveLength(1);
+    expect(html).toContain("Create account</button>");
+    expect(html).toContain("Sign in</button>");
+    expect(html).toContain('aria-label="Pause slides"');
+    expect(html).toContain("Orders are simulated. No real payment is taken.");
+    expect(html).toMatch(/<p aria-hidden="true"[^>]*data-word="1"/);
+  });
+
+  it("shows diet and declared allergens for the featured dish and self-hosts every bowl", () => {
+    const html = renderToStaticMarkup(<HeroStage onSignIn={noop} onCreateAccount={noop} />);
+    expect(html).toContain("Paneer Biryani");
+    expect(html).toContain("Contains dairy, tree nut");
+    const sources = [...html.matchAll(/<img[^>]*src="([^"]+)"/g)].map((match) => match[1]);
+    expect(sources).toHaveLength(6);
+    for (const source of sources) expect(existsSync(`public${source}`)).toBe(true);
+  });
+});
 
 describe("AuthPanel", () => {
   it("renders password-manager-friendly login fields and a demo notice", () => {

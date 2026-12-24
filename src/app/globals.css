@@ -432,6 +432,16 @@ body.scroll-locked {
   touch-action: none;
 }
 
+/* Brand mark over the saturated landing stage, in both themes. */
+.on-stage {
+  --text: #ffffff;
+  --text-secondary: rgb(255 255 255 / 0.86);
+  --brand-bowl: #ffffff;
+  --brand-rim: #ffe7c9;
+  --brand-steam: #ffffff;
+  --brand-spark: #ffd36b;
+}
+
 /* 3D bowl wrapper: never intercept touch scrolling vertically. */
 .bowl-stage {
   touch-action: pan-y;
