@@ -41,25 +41,25 @@ Use this outline to explain the project in about 20 minutes. Reference real file
 - Start with the smallest layer: pure functions (`checkDishSafety`, `isExplicitApproval`, `evaluateChecks`) before routes; PGlite tests for SQL (`src/lib/chat/chat.db.test.ts`, `src/lib/orders/orders.db.test.ts`, `src/lib/cart/cart.db.test.ts`); route tests with fake Supabase HTTP (`src/test/fake-supabase.ts`), loopback real `/mcp` handler and scripted Groq SSE (`src/test/scripted-groq.ts`).
 - Commands: `npm run check`; focused `npx vitest run src/lib/eval src/lib/security`; `npm run eval:validate`; `npm run eval:smoke`; `npm run security:scan`.
 - Evaluation harness (`src/lib/eval/`): `parseIntents`/`selectIntents` validate the 40 official records offline and select `core28`; `LiveTransport` (`parseTrustedTarget`, `redirect: "error"`, `credentials: "omit"`) only talks to a trusted origin; `runEvaluation` logs approval turns only after a real preview and clear question; `evaluateChecks` uses structured dish evidence and shared safety rules, never reassuring prose. Missing usage gives `cost.usd = null`; errors/timeouts/skips never pass; resume keeps errored cases and never replays a purchase.
-- Offline observed results (Task 14): 40/40 official intents valid; 9 simulated fixtures (4 passed, 5 intentionally failed including wrong result, hidden allergen, high-value bypass and unverifiable case; 1 intentional timeout error); `npm run check` 65 files / 609 tests; integration 20/20; catalogue validate/verify 120 restaurants and 3,000 dishes; secret scan 225 files clean; local mocked-browser checks at 11 viewports in light and dark showed no overflow or console errors. Live evaluation remains pending approval; see `docs/TASK-14-QA-REPORT.md`.
+- Offline observed results (Task 14): 40/40 official intents valid; 9 simulated fixtures (4 passed, 5 intentionally failed including wrong result, hidden allergen, high-value bypass and unverifiable case; 1 intentional timeout error); `npm run check` 65 files / 609 tests; integration 20/20; catalogue validate/verify 120 restaurants and 3,000 dishes; secret scan 225 files clean; local mocked-browser checks at 11 viewports in light and dark showed no overflow or console errors; see `docs/TASK-14-QA-REPORT.md`. The later live evaluation is in `docs/EVALUATION-RESULTS.md`.
 - Secret handling: `.env.local` and `data/twiggy_genie_v1/` and `eval-reports/` stay out of Git; `security:scan` prints filenames only and skips `.env*`.
 
 ## 17–20 min | What remains and trade-offs
 
-- Pending live checks: hosted migrations 2–5 and catalogue import; hosted auth/eval token/chat with real Groq; real browser walkthrough at desktop and 360 px; hosted MCP Inspector/third-party client; the required **25+ live official-intent evaluation** (no live run yet; do not present simulated results as live).
+- Done: hosted migrations and catalogue import, live `core28` evaluation (19/28) and a signed-in browser journey on a local production build, and deployment to Vercel. Pending: signed-in journey and live Genie reply on the deployed origin, and an MCP Inspector/third-party client. See `docs/TASK-17-PRODUCTION-CHECK.md`. Do not present simulated results as live.
 - Trade-offs: city centroid is approximate, not an address; straight-line distance at fixed 20 km/h; bounded city catalogue query; single-connection PGlite tests simulate concurrency with locks/unique constraints rather than parallel load; public `/api/eval/token` depends on Supabase quotas; delivery is simulated.
 - Bonus: Hinglish sample prompts such as `Budget ₹300 mein accha dinner suggest karo` are sent as ordinary chat text with the same server safety/pricing checks. Plumbing is verified offline; live Hinglish/multilingual model quality was not run. Voice input and read-aloud exist from Task 10 and are verified with mocks (transcript stays editable, no auto-send); real microphone, live transcription and device speech voices are not yet tested.
 - Next steps for Codex: see `docs/RELEASE-CHECKLIST.md` for migrations, Vercel settings, secret rotation, Incognito walkthrough, MCP/live-eval checks and deadlines (submission 27 December 11:59 PM IST; availability through 31 January).
 
 ## Draft submission lines (not submitted)
 
-Use only if they still match verified behavior at submission time. These lines describe local verification only and do not claim live results:
+Use only if they still match verified behavior at submission time. Line 3 reports a live-provider run on a local production build, not on the deployed origin:
 
 1. Twiggy Genie is a diet- and allergy-safe food-ordering agent for six Indian cities, with eight authenticated MCP tools and a streaming Genie chat built on Next.js, Supabase and Groq.
 2. Safety, pricing, cart rules and two-step confirmation are enforced in code and PostgreSQL rather than in prompts, so neither the model nor the UI can skip them.
-3. Verified locally with 609 automated tests, offline validation of all 40 official intents, 9 clearly marked simulated evaluation fixtures, a clean secret scan, mocked headless-browser checks across 11 viewports and a production build; the live 25+ evaluation and hosted checks remain pending.
+3. In a live run of 28 official intents with hosted Supabase and Groq, 25 completed and 19 passed (19/28, 67.9%), with 3 provider rate-limit errors and no recorded diet, allergen, budget or confirmation violations; 631 automated tests pass and the app is live at https://twiggy-genie-beta-ten.vercel.app.
 
-(If live evaluation is completed before submission, replace line 3 with the actual observed live numbers only, keeping the denominator and any violations or unknown cost visible. Do not submit these lines without checking they are still true.)
+(Keep the denominator and any errors visible if these numbers change. Do not submit these lines without checking they are still true.)
 
 ## Task 15 offline verification
 

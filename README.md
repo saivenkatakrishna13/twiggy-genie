@@ -2,6 +2,10 @@
 
 India AI Open Round 2 · AI Engineer
 
+**Live app:** https://twiggy-genie-beta-ten.vercel.app · **MCP endpoint:** `https://twiggy-genie-beta-ten.vercel.app/mcp` (bearer token required) · **Health:** https://twiggy-genie-beta-ten.vercel.app/api/health
+
+Orders and delivery are simulated. No payment is taken and no restaurant is contacted. See the [live evaluation results](docs/EVALUATION-RESULTS.md) and the [production check](docs/TASK-17-PRODUCTION-CHECK.md) for what has and has not been verified.
+
 ## Local setup
 
 Use Node 22.20+ and npm. Run `npm ci`, copy `.env.example` to `.env.local` if absent, then run `npm run dev`. Open http://localhost:3000 and check /api/health for process liveness. The initial page and tests work without credentials.
@@ -26,7 +30,7 @@ The repository has five versioned migrations. Apply them in this order:
 4. `supabase/migrations/20261224000000_create_orders.sql` — confirmations, orders, order items and placement/cancel RPCs (Task 05).
 5. `supabase/migrations/20261225000000_create_chat.sql` — chat conversations, messages, pending actions and chat RPCs (Task 07).
 
-All five migrations have been applied to the hosted database by Codex. Hosted schema verification passed with 315 checks and zero problems, the official catalogue was imported, and read-only hosted verification reported zero mismatches (120 restaurants, 3,000 dishes, 6 cities, 111 open / 9 closed). Task 12 verified evaluation-token provisioning, hosted catalogue search/menus across all six cities and live MCP flows (including the ₹2,000 second-approval flow) against that database. See [docs/HOSTED-INTEGRATION.md](docs/HOSTED-INTEGRATION.md) for verification commands and the remaining checks (browser cookie sign-in, live voice, live chat retest and live evaluation). The sections below describe each migration.
+All five migrations have been applied to the hosted database by Codex. Hosted schema verification passed with 315 checks and zero problems, the official catalogue was imported, and read-only hosted verification reported zero mismatches (120 restaurants, 3,000 dishes, 6 cities, 111 open / 9 closed). Task 12 verified evaluation-token provisioning, hosted catalogue search/menus across all six cities and live MCP flows (including the ₹2,000 second-approval flow) against that database. See [docs/HOSTED-INTEGRATION.md](docs/HOSTED-INTEGRATION.md) for verification commands. Browser sign-in, live chat and live evaluation were checked later in Task 16; live voice remains untested. The sections below describe each migration.
 
 For a disposable local Supabase stack, install the Supabase CLI and Docker. Run `supabase init` once if the project has no `supabase/config.toml`. The reset below recreates the local database and applies migrations.
 
@@ -552,7 +556,7 @@ Actual offline results observed locally on 22 December 2026:
 
 - `npm run eval:validate`: **40/40 official intents valid**; `core28` has IDs 1–28 and covers all 8 behaviors and all 6 cities. The command made no network calls and saved no results.
 - `npm run eval:smoke`: **built-in SIMULATED fixtures only** — 9 attempted, 8 completed, 1 error (intentional timeout fixture), 4 passed, 5 failed (intentional wrong-result, hidden-violation, high-value-bypass and unverifiable fixtures), 0 skipped. This validates the harness and checks; it is **not** a model score.
-- **Live 25+ official-intent results are pending.** No live mode, model call, hosted Supabase action or purchase flow was invoked in this task. Run the live command deliberately later and record its real summary; never fabricate results.
+- **Live official-intent results** were recorded later in Task 16: `core28` passed 19/28 (67.9%). See [evaluation results](docs/EVALUATION-RESULTS.md). No live mode, model call, hosted Supabase action or purchase flow was invoked in Task 09.
 - Tests: `src/lib/eval/{intents,evaluate,runner,report,cli-args,live}.test.ts` and `src/lib/security/secret-scan.test.ts` cover the evaluation and scanning logic; `npm test` passed **51 files / 505 tests**.
 - Secret scan: `npm run security:scan` prints filenames only on a match and never reads `.env*` files. Observed: `Secret scan passed: 179 file(s) checked, no matches.`
 - Build without local-only inputs: a temporary copy with no `.env.local` (or any `.env*`), no `data/twiggy_genie_v1/` and no `eval-reports/` completed `next build --webpack` successfully. The runtime reads its catalogue from the database; no build-time dataset or secret is needed.
@@ -564,14 +568,14 @@ See `docs/RELEASE-CHECKLIST.md` for Codex deployment steps and `docs/WALKTHROUGH
 - **Offline regression:** `npm run check` passes with **65 test files / 609 tests** (ESLint, typegen/tsc, Vitest, production build). `test:integration` is 20/20; `catalogue:validate` and `catalogue:verify` pass (120 restaurants, 3,000 dishes, 316 schema checks); `eval:validate` validates all 40 official intents and unchanged `core28`; fresh `eval:smoke` in `eval-reports/task14-smoke-1798113489` ran 9 simulated fixtures (4 passed, 5 intentional failures, 1 intentional timeout — not a live score); `security:scan` checked 228 files with no matches; `git diff --check` is clean.
 - **Fixed in Task 14:** session-generation guards and loading resets for cart requests in `App.tsx`; stale-refresh protection after cart mutations; Browse load-more flags no longer stick after a new search/menu; latest-request guards for order list/detail/cancel in `OrdersPanel.tsx`; focus trap and focus return for the cart-swap dialog; larger touch target for the Browse city "Change" link. `src/lib/web/sequence.ts` with tests supports the request-ordering guards.
 - **Browser check (isolated `/api/*` mocks, not hosted):** local production server plus headless Chrome across 11 viewports (1920×1080 to 320×700) in light and dark for signed-in Browse and signed-out auth: no horizontal overflow, no console/runtime errors, CLS ≤ 0.0047, no long tasks; Profile, Orders and Cart Sheet checked at phone/desktop sizes with screenshots in `/tmp/twiggy-task14-shots/` (not committed).
-- **Still pending after Task 16:** deployed Vercel checks (Gemini), real-device voice/transcription (voice testing declined for Task 16), real screen-reader/GPU checks, hosted MCP Inspector/third-party client and final credential hygiene confirmation by the owner. Live Groq preflight, `core28`, hosted browser ordering journey on authenticated accounts and live MCP checks were completed in Task 16 — see the Task 16 section below. See [Task 14 QA report](docs/TASK-14-QA-REPORT.md), [requirements coverage](docs/REQUIREMENTS-COVERAGE.md) and [production readiness](docs/PRODUCTION-READINESS.md).
+- **Still pending after Task 17:** signed-in checks on the deployed origin, real-device voice/transcription (voice testing declined for Task 16), real screen-reader/GPU checks, hosted MCP Inspector/third-party client and final credential hygiene confirmation by the owner. Live Groq preflight, `core28`, hosted browser ordering journey on authenticated accounts and live MCP checks were completed in Task 16 — see the Task 16 section below. See [Task 14 QA report](docs/TASK-14-QA-REPORT.md), [requirements coverage](docs/REQUIREMENTS-COVERAGE.md) and [production readiness](docs/PRODUCTION-READINESS.md).
 
 ## Task 15 UX polish and ordering-journey verification
 
 - **Offline regression:** `npm run check` passes with **65 test files / 617 tests** (ESLint, typegen/tsc, Vitest, production build). `test:integration` is 20/20; `catalogue:validate` and `catalogue:verify` pass (120 restaurants, 3,000 dishes, 316 schema checks); `eval:validate` validates all 40 intents; fresh simulated `eval:smoke` in `eval-reports/task15-smoke-1798120524` ran 9 fixtures (4 passed, 5 intentional failures, 1 intentional timeout — not live results); `security:scan` checked 228 files clean; `git diff --check` clean.
 - **Fixed in Task 15:** safe retry now survives an error followed by stream `end`; failed/stopped chat turns restore an empty draft unless the stream indicates a potential mutation, checkout state or duplicate in progress; Browse search, quick filters and Clear filters stay usable during a slow search so a newer query can supersede the old one, with `aria-busy` and result status text. Error endings announce “Genie could not finish the reply.” instead of success.
 - **Browser verification (isolated `/api/*` mocks, not hosted):** local production build + headless Chrome completed 23/23 journey/chat/visual steps with zero console errors and no horizontal overflow. Covered ordering end to end, second approval above ₹2,000, stale cart/search responses, session expiry, cancelled-before-preparation and PREPARING timeline, quota errors before/after results/after mutation, interrupted/stopped streams, dialog focus/Escape, dark/light at 320–1440 px, 200% zoom equivalent, reduced motion, WebGL and forced SVG fallback. Screenshots are private in `/tmp/twiggy-task15-shots-after/`.
-- **Still pending:** approved live Groq preflight/core28, hosted browser journey, hosted MCP client checks, deployment, real screen-reader/voice/virtual-keyboard checks and GPU context loss. See [Task 15 UX report](docs/TASK-15-UX-REPORT.md) (includes the separate Task 16 live-test plan) and [production readiness](docs/PRODUCTION-READINESS.md).
+- **Pending at the end of Task 15 (see Tasks 16 and 17 for later results):** approved live Groq preflight/core28, hosted browser journey, hosted MCP client checks, deployment, real screen-reader/voice/virtual-keyboard checks and GPU context loss. See [Task 15 UX report](docs/TASK-15-UX-REPORT.md) (includes the separate Task 16 live-test plan) and [production readiness](docs/PRODUCTION-READINESS.md).
 
 ## Progress
 
@@ -581,24 +585,26 @@ See `docs/RELEASE-CHECKLIST.md` for Codex deployment steps and `docs/WALKTHROUGH
 - [x] Applied and verified the hosted profiles migration (Codex)
 - [x] Applied and verified hosted migrations 2–5, schema check (315 checks) and official catalogue import (Codex)
 - [x] Hosted evaluation-token provisioning and bearer catalogue/MCP checks (Task 12)
-- [ ] Hosted browser cookie sign-up/login and email confirmation checks
+- [x] Browser cookie sign-in, session refresh and sign-out against hosted Supabase from a local production build (Task 16)
+- [ ] Sign-up with the email confirmation link on the deployed origin
 - [x] Local catalogue import, search, menus and ETA
 - [x] Local cart and isolation checks
 - [x] Local checkout, tracking and cancellation
 - [x] Hosted catalogue import and hosted search/menu checks for all six cities (Task 12)
 - [x] Hosted MCP: all eight tools, lifecycle, isolation and high-value two-approval flow verified with the official SDK client (Task 12; MCP Inspector and third-party clients remain)
-- [x] Local streaming Genie agent, server-side approvals and chat persistence (live model quality pending)
-- [x] Web UI, live cart and tracking (local implementation; simulated-response Chrome navigation checks; real browser walkthrough pending)
+- [x] Local streaming Genie agent, server-side approvals and chat persistence (live model quality measured in Task 16)
+- [x] Web UI, live cart and tracking (local implementation; simulated-response Chrome navigation checks; real browser walkthrough completed in Task 16)
 - [x] Local Task 10 redesign: Saffron/Midnight themes, lazy 3D bowl with static SVG fallback, dish art, responsive flows, cart sheet and bottom navigation, voice input endpoint and opt-in read-aloud (local tests and isolated-mock browser checks; live provider and real-device checks pending)
-- [x] Local evaluation runner, official intent validation, simulated fixture checks, secret scan and release docs (live 25+ evaluation pending)
+- [x] Local evaluation runner, official intent validation, simulated fixture checks, secret scan and release docs (live evaluation completed in Task 16)
 - [x] Task 11 hosted readiness: read-only schema verification SQL, catalogue import safety, 20-scenario integration suite, env check and hosted integration guide; hosted migrations and import completed by Codex
 - [x] Task 12: fixed MCP error results rejected by the official SDK client, raised the bounded Groq retry wait to 15 s, injected stored profile constraints and tools-first rules into the Genie prompt, added 5 regression tests (61 files / 578 tests), verified hosted auth/catalogue/MCP and landing pages at six viewports (see [Task 12 report](docs/TASK-12-INTEGRATION-REPORT.md) and [live test matrix](docs/LIVE-TEST-MATRIX.md))
 - [x] Task 13: single chat error notice with safe retry, compact model context and prompt, request-local read-only tool cache, verified search fallback, provider error classification with retry wait, eval follow-up pacing, atomic checkpoints and strict resume compatibility, honest selected/unverifiable counts (64 files / 607 tests; simulated smoke 9 fixtures; see [Task 13 report](docs/TASK-13-EVALUATION-REPORT.md))
 - [x] Task 14 offline QA: cart/order/browse async race fixes, swap-dialog focus trap, touch target fix, 65 files / 609 tests, mocked headless Chrome at 11 viewports light/dark, requirements coverage and production readiness docs
 - [x] Task 15 offline UX: safe retry after error+end, draft restoration on failed/stopped chat turns, usable search controls during slow searches, 65 files / 617 tests, 23-step mocked headless journey/chat/visual check, WebGL and SVG fallback, performance comparison, Task 16 live-test plan pending approval
-- [ ] Task 13/14 live work: approved preflight, live Groq chat retest, 25+ core28 live evaluation, signed-in browser checks, hosted MCP client and deployment
-- [ ] Task 12 remaining checks: browser cookie sign-in, live voice and live core28 evaluation
-- [ ] Live 25+ evaluations, hosted checks, deployment and submission checks
+- [x] Task 16 live work: preflight 3/3, `core28` 28 attempted / 25 completed / 19 passed (67.9%) with 0 recorded safety violations, and a signed-in browser journey, all on a local production build with hosted Supabase and Groq
+- [x] Task 17: deployed to Vercel; revision, access guards, Supabase connectivity and landing page checked signed out ([report](docs/TASK-17-PRODUCTION-CHECK.md))
+- [ ] Signed-in journey, live Genie reply and independent MCP client on the deployed origin
+- [ ] Live voice on a real device and final submission checks
 
 See [architecture](ARCHITECTURE.md) and [hosted integration guide](docs/HOSTED-INTEGRATION.md). For [catalogue work](docs/FREEBUFF-03.md), place the official release in `data/twiggy_genie_v1/`. Raw competition inputs are excluded from Git.
 
@@ -645,4 +651,4 @@ See [architecture](ARCHITECTURE.md) and [hosted integration guide](docs/HOSTED-I
 - **Real defects found and fixed:** (1) evaluation runner tool-finish pairing and no spend-cap enforcement; (2) Groq rejecting `null` values in optional tool arguments against strict schemas — model-facing schemas now accept null and nulls are stripped before strict server validation; (3) prompt clarification/ordering rules; (4) Groq pre-stream retry wait 15 s → 30 s with `Retry-After: 26` test; this recovered a live `Retry-After: 18` 429.
 - **Offline checks (reviewed):** 66 files / 631 tests + build, integration 20/20, catalogue 120/3,000 + 316 checks, 40/40 intents, simulated smoke 9 fixtures in `eval-reports/task16-smoke-final3`, security scan 234 files clean, `context:measure` −59.9% offline estimate (37,276 → 14,964 chars; prompt 2,356 → 5,173 chars after behaviour rules), `git diff --check` clean.
 - **Hosted auth, order journey and MCP:** dedicated confirmed browser accounts (2, within approval) completed a real UI journey — sign in, profile, browse/filter, add/quantity, preview, UI-placed simulated order #CD257AA1 ₹572, timeline, cancel, refresh persistence, sign out — with zero console errors. Live MCP SDK verification passed all 8 tools, idempotency replay, confirmation replay rejection, structured errors, unauthenticated 401 and cross-account isolation.
-- **Remaining gaps:** model quality (diet-only requests and unavailable-dish bulk orders still list options instead of producing a preview; verified again on the post-core28 prompt revision), provider 8k TPM/rate limits, voice testing declined, deployed Vercel checks pending Gemini. Details and interview notes in [`docs/TASK-16-LIVE-VALIDATION.md`](docs/TASK-16-LIVE-VALIDATION.md) and [`docs/GEMINI-DEPLOYMENT-HANDOFF.md`](docs/GEMINI-DEPLOYMENT-HANDOFF.md). The review included no deployment, hosted writes or live model rerun.
+- **Remaining gaps:** model quality (diet-only requests and unavailable-dish bulk orders still list options instead of producing a preview; verified again on the post-core28 prompt revision), provider 8k TPM/rate limits, voice testing declined, signed-in checks on the deployed origin pending (see the [Task 17 production check](docs/TASK-17-PRODUCTION-CHECK.md)). Details and interview notes in [`docs/TASK-16-LIVE-VALIDATION.md`](docs/TASK-16-LIVE-VALIDATION.md) and [`docs/GEMINI-DEPLOYMENT-HANDOFF.md`](docs/GEMINI-DEPLOYMENT-HANDOFF.md). The review included no deployment, hosted writes or live model rerun.
