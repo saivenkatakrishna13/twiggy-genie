@@ -39,7 +39,7 @@ export type ChatMessage = {
   preview: ChatPreview | null;
   approval: ChatApproval | null;
   orders: OrderStatusEventData[];
-  notice: { code: string; message: string } | null;
+  notice: { code: string; message: string; retryAfterSeconds?: number } | null;
   streaming: boolean;
   cancelled: boolean;
   retryable: boolean;
@@ -71,7 +71,7 @@ export type ChatAction =
       assistantMessageId: string;
       text: string;
     }
-  | { type: "retry"; assistantMessageId: string }
+  | { type: "retry"; assistantMessageId: string; messageId: string }
   | { type: "event"; event: ChatEvent }
   | { type: "stream_failed"; code?: string; message: string }
   | { type: "stream_closed" }
@@ -102,6 +102,32 @@ function newAssistantMessage(id: string, streaming: boolean): ChatMessage {
     retryable: false,
     usage: null,
   };
+}
+
+// A retry is offered only for failures that happened before any mutating
+// tool attempt. Read-only searches may be repeated; cart, preview or order
+// side effects are never replayed automatically or by a retry button.
+const RETRYABLE_ERROR_CODES = new Set([
+  "model_rate_limited",
+  "model_unavailable",
+  "model_timeout",
+  "chat_unavailable",
+  "mcp_unavailable",
+  "stream_failed",
+]);
+
+const READ_ONLY_RETRY_TOOLS = new Set([
+  "search_restaurants",
+  "get_menu",
+  "view_cart",
+  "track_order",
+]);
+
+export function canSafelyRetry(message: ChatMessage): boolean {
+  if (message.cart || message.preview || message.approval || message.orders.length > 0) {
+    return false;
+  }
+  return !message.tools.some((trace) => !READ_ONLY_RETRY_TOOLS.has(trace.tool));
 }
 
 export function newClientId(prefix: string): string {
@@ -209,9 +235,15 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
     case "error":
       return updateActive(state, (message) => ({
         ...message,
-        notice: { code: event.code, message: event.message },
+        notice: {
+          code: event.code,
+          message: event.message,
+          ...(event.retry_after_seconds !== undefined
+            ? { retryAfterSeconds: event.retry_after_seconds }
+            : {}),
+        },
         retryable:
-          message.retryable || (event.code === "duplicate_in_progress" && message.text.length === 0),
+          RETRYABLE_ERROR_CODES.has(event.code) && canSafelyRetry(message),
       }));
   }
 }
@@ -251,6 +283,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "retry": {
       if (!state.lastTurn) return state;
       const last = state.messages[state.messages.length - 1];
+      if (last && last.role === "assistant" && !last.retryable) return state;
       const messages =
         last && last.role === "assistant" && last.retryable
           ? state.messages.slice(0, -1)
@@ -260,6 +293,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         messages: [...messages, newAssistantMessage(action.assistantMessageId, true)],
         activeAssistantId: action.assistantMessageId,
         pendingApproval: null,
+        // A fresh idempotency message id is required so the server runs the
+        // failed turn again instead of replaying the stored error notice.
+        lastTurn: { messageId: action.messageId, text: state.lastTurn.text },
       };
     }
     case "event":
@@ -268,7 +304,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const next = updateActive(state, (message) => ({
         ...message,
         streaming: false,
-        retryable: true,
+        retryable: action.code !== "duplicate_in_progress" && canSafelyRetry(message),
         notice: {
           code: action.code ?? "stream_failed",
           message: action.message,
@@ -286,7 +322,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         ...message,
         streaming: false,
         cancelled: true,
-        retryable: true,
+        retryable: canSafelyRetry(message),
       }));
       return { ...next, activeAssistantId: null };
     }

@@ -179,8 +179,17 @@ describe("chat reducer", () => {
     });
     const assistant = duplicate.messages[3];
     expect(assistant.notice?.message).toBe("This message is already being processed.");
-    expect(assistant.retryable).toBe(true);
+    expect(assistant.retryable).toBe(false);
     expect(duplicate.lastTurn).toEqual({ messageId: "client:msg-1", text: "No, not yet" });
+  });
+
+  it("does not retry an in-flight message under a new ID after a transport conflict", () => {
+    const state = chatReducer(send(initialChatState), {
+      type: "stream_failed",
+      code: "duplicate_in_progress",
+      message: "Already processing",
+    });
+    expect(state.messages[1].retryable).toBe(false);
   });
 
   it("keeps cancelled streams retryable and reuses the turn on retry", () => {
@@ -195,10 +204,14 @@ describe("chat reducer", () => {
       text: "Half a rep",
     });
 
-    state = chatReducer(state, { type: "retry", assistantMessageId: "assistant:2" });
+    state = chatReducer(state, {
+      type: "retry",
+      assistantMessageId: "assistant:2",
+      messageId: "client:msg-2",
+    });
     expect(state.messages.map((message) => message.id)).toEqual(["user:1", "assistant:2"]);
     expect(state.messages[1]).toMatchObject({ streaming: true, cancelled: false, text: "" });
-    expect(state.lastTurn).toEqual({ messageId: "client:msg-1", text: "Find dinner" });
+    expect(state.lastTurn).toEqual({ messageId: "client:msg-2", text: "Find dinner" });
     expect(state.activeAssistantId).toBe("assistant:2");
   });
 
@@ -218,8 +231,13 @@ describe("chat reducer", () => {
         message: "The reply was interrupted. Try again.",
       },
     });
-    state = chatReducer(failure, { type: "retry", assistantMessageId: "assistant:3" });
+    state = chatReducer(failure, {
+      type: "retry",
+      assistantMessageId: "assistant:3",
+      messageId: "client:msg-3",
+    });
     expect(state.messages.map((message) => message.id)).toEqual(["user:1", "assistant:3"]);
+    expect(state.lastTurn).toEqual({ messageId: "client:msg-3", text: "Find dinner" });
   });
 
   it("closes an open stream that ends without an end event", () => {
@@ -228,6 +246,73 @@ describe("chat reducer", () => {
     expect(closed.activeAssistantId).toBeNull();
     expect(closed.messages[1].streaming).toBe(false);
     expect(chatReducer(closed, { type: "stream_closed" })).toBe(closed);
+  });
+
+  it("marks safe provider failures retryable without duplicate text and blocks retry after mutations", () => {
+    let state = send(initialChatState);
+    state = apply(state, {
+      type: "error",
+      code: "model_rate_limited",
+      message: "The assistant is busy right now. Please try again in about 12 seconds.",
+      retry_after_seconds: 12,
+    });
+    expect(state.messages[1]).toMatchObject({
+      text: "",
+      retryable: true,
+      notice: {
+        code: "model_rate_limited",
+        message: "The assistant is busy right now. Please try again in about 12 seconds.",
+        retryAfterSeconds: 12,
+      },
+    });
+
+    // A read-only search that completed before the failure may still retry.
+    let searched = send(initialChatState);
+    searched = apply(searched, { type: "tool_start", tool: "search_restaurants" });
+    searched = apply(searched, { type: "tool_finish", tool: "search_restaurants", ok: true });
+    searched = apply(searched, {
+      type: "error",
+      code: "model_rate_limited",
+      message: "The assistant is busy right now. Please try again in a moment.",
+    });
+    expect(searched.messages[1].retryable).toBe(true);
+
+    // Any cart/preview/order mutation or attempted mutation blocks retry.
+    let mutated = send(initialChatState);
+    mutated = apply(mutated, { type: "tool_start", tool: "add_to_cart" });
+    mutated = apply(mutated, { type: "tool_finish", tool: "add_to_cart", ok: true });
+    mutated = apply(mutated, {
+      type: "error",
+      code: "model_rate_limited",
+      message: "The assistant is busy right now. Please try again in a moment.",
+    });
+    expect(mutated.messages[1].retryable).toBe(false);
+    const unchanged = chatReducer(mutated, {
+      type: "retry",
+      assistantMessageId: "assistant:9",
+      messageId: "client:msg-9",
+    });
+    expect(unchanged).toBe(mutated);
+
+    let timedOutMutation = send(initialChatState);
+    timedOutMutation = apply(timedOutMutation, { type: "tool_start", tool: "cancel_order" });
+    timedOutMutation = apply(timedOutMutation, { type: "tool_finish", tool: "cancel_order", ok: false });
+    timedOutMutation = apply(timedOutMutation, {
+      type: "error",
+      code: "model_timeout",
+      message: "The assistant took too long. Please try again.",
+    });
+    expect(timedOutMutation.messages[1].retryable).toBe(false);
+  });
+
+  it("does not offer retry for an auth configuration error", () => {
+    let state = send(initialChatState);
+    state = apply(state, {
+      type: "error",
+      code: "model_auth_error",
+      message: "Genie is not configured correctly right now. Please try again later.",
+    });
+    expect(state.messages[1].retryable).toBe(false);
   });
 
   it("returns to the initial state on reset", () => {

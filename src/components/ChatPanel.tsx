@@ -210,8 +210,9 @@ export function ChatPanel({
   async function retryLast() {
     if (streaming || !state.lastTurn) return;
     setInputError(null);
-    dispatch({ type: "retry", assistantMessageId: newClientId("assistant") });
-    await runStream(state.lastTurn.messageId, state.lastTurn.text);
+    const messageId = newClientId("client");
+    dispatch({ type: "retry", assistantMessageId: newClientId("assistant"), messageId });
+    await runStream(messageId, state.lastTurn.text);
   }
 
   function stopStreaming() {
