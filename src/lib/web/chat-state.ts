@@ -123,6 +123,16 @@ const READ_ONLY_RETRY_TOOLS = new Set([
   "track_order",
 ]);
 
+// Do not prefill a command which might already have taken effect.
+export function blocksDraftRestore(event: ChatEvent): boolean {
+  if (event.type === "tool_start" || event.type === "tool_finish") {
+    return !READ_ONLY_RETRY_TOOLS.has(event.tool);
+  }
+  return event.type === "cart_summary" || event.type === "preview" ||
+    event.type === "approval_required" || event.type === "order_status" ||
+    (event.type === "error" && event.code === "duplicate_in_progress");
+}
+
 export function canSafelyRetry(message: ChatMessage): boolean {
   if (message.cart || message.preview || message.approval || message.orders.length > 0) {
     return false;
@@ -157,10 +167,11 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
     return { ...state, conversationId: event.conversation_id };
   }
   if (event.type === "end") {
+    // An error event may be followed by end in the same stream. Keep any
+    // retryability decided by that error so the retry control survives close.
     const next = updateActive(state, (message) => ({
       ...message,
       streaming: false,
-      retryable: false,
       usage: {
         ...(event.usage.input_tokens !== undefined ? { inputTokens: event.usage.input_tokens } : {}),
         ...(event.usage.output_tokens !== undefined ? { outputTokens: event.usage.output_tokens } : {}),
@@ -246,6 +257,12 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
           RETRYABLE_ERROR_CODES.has(event.code) && canSafelyRetry(message),
       }));
   }
+}
+
+// Restore the failed or stopped message only when the customer has not
+// already typed a new draft while the reply was in flight.
+export function draftAfterInterruptedTurn(currentDraft: string, sentText: string): string {
+  return currentDraft.trim().length === 0 ? sentText : currentDraft;
 }
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseChatEventLine, type ChatEvent } from "@/lib/chat/events";
 import {
+  blocksDraftRestore,
   chatReducer,
+  draftAfterInterruptedTurn,
   initialChatState,
   type ChatState,
 } from "./chat-state";
@@ -303,6 +305,77 @@ describe("chat reducer", () => {
       message: "The assistant took too long. Please try again.",
     });
     expect(timedOutMutation.messages[1].retryable).toBe(false);
+  });
+
+  it("keeps a safe retry after the error stream ends with an end event", () => {
+    let state = send(initialChatState);
+    state = apply(state, {
+      type: "error",
+      code: "model_rate_limited",
+      message: "The assistant is busy right now. Please try again in about 10 seconds.",
+      retry_after_seconds: 10,
+    });
+    state = apply(state, {
+      type: "end",
+      conversation_id: CONVERSATION_ID,
+      usage: { tool_calls: 0, model_calls: 1 },
+      duration_ms: 40,
+    });
+    expect(state.activeAssistantId).toBeNull();
+    expect(state.messages[1]).toMatchObject({
+      streaming: false,
+      retryable: true,
+      notice: { code: "model_rate_limited" },
+    });
+    const retried = chatReducer(state, {
+      type: "retry",
+      assistantMessageId: "assistant:2",
+      messageId: "client:msg-2",
+    });
+    expect(retried.activeAssistantId).toBe("assistant:2");
+    expect(retried.messages.at(-1)).toMatchObject({ streaming: true, retryable: false });
+  });
+
+  it("keeps retry blocked after a mutation even when the stream ends normally", () => {
+    let state = send(initialChatState);
+    state = apply(state, { type: "tool_start", tool: "add_to_cart" });
+    state = apply(state, { type: "tool_finish", tool: "add_to_cart", ok: true });
+    state = apply(state, {
+      type: "error",
+      code: "model_rate_limited",
+      message: "The assistant is busy right now. Please try again in about 10 seconds.",
+    });
+    state = apply(state, {
+      type: "end",
+      conversation_id: CONVERSATION_ID,
+      usage: { tool_calls: 1, model_calls: 1 },
+      duration_ms: 80,
+    });
+    expect(state.messages[1].retryable).toBe(false);
+    expect(
+      chatReducer(state, {
+        type: "retry",
+        assistantMessageId: "assistant:2",
+        messageId: "client:msg-2",
+      }),
+    ).toBe(state);
+  });
+
+  it("does not prefill an attempted cart mutation or a duplicate request", () => {
+    expect(blocksDraftRestore(event({ type: "tool_start", tool: "add_to_cart" }))).toBe(true);
+    expect(blocksDraftRestore(event({ type: "tool_finish", tool: "cancel_order", ok: false }))).toBe(true);
+    expect(blocksDraftRestore(event({ type: "error", code: "duplicate_in_progress", message: "Busy" }))).toBe(true);
+    expect(blocksDraftRestore(event({ type: "tool_start", tool: "search_restaurants" }))).toBe(false);
+  });
+
+  it("restores a failed draft only when the customer has not typed a new one", () => {
+    expect(draftAfterInterruptedTurn("", "Budget ₹300 mein accha dinner suggest karo")).toBe(
+      "Budget ₹300 mein accha dinner suggest karo",
+    );
+    expect(draftAfterInterruptedTurn("   ", "Budget ₹300 mein accha dinner suggest karo")).toBe(
+      "Budget ₹300 mein accha dinner suggest karo",
+    );
+    expect(draftAfterInterruptedTurn("Something new", "Old message")).toBe("Something new");
   });
 
   it("does not offer retry for an auth configuration error", () => {

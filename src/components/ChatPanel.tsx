@@ -11,7 +11,9 @@ import {
 import type { Profile } from "@/lib/profile/schema";
 import { streamChat } from "@/lib/web/api";
 import {
+  blocksDraftRestore,
   chatReducer,
+  draftAfterInterruptedTurn,
   initialChatState,
   newClientId,
 } from "@/lib/web/chat-state";
@@ -143,18 +145,22 @@ export function ChatPanel({
     setSpeakingId(null);
   }
 
-  async function runStream(messageId: string, text: string) {
+  async function runStream(messageId: string, text: string, restoreDraft?: string) {
     const controller = new AbortController();
     abortRef.current = controller;
     stopSpeaking();
     onAnnounce("Genie is working on a reply.");
     atBottomRef.current = true;
+    let streamError = false;
+    let restoreBlocked = false;
     const result = await streamChat({
       message: text,
       ...(state.conversationId ? { conversationId: state.conversationId } : {}),
       messageId,
       signal: controller.signal,
       onEvent: (event) => {
+        if (event.type === "error") streamError = true;
+        if (blocksDraftRestore(event)) restoreBlocked = true;
         dispatch({ type: "event", event });
         if (event.type === "cart_summary" || event.type === "preview" || event.type === "order_status") {
           void onCartChanged();
@@ -164,11 +170,18 @@ export function ChatPanel({
         }
       },
     });
-    if (abortRef.current === controller) abortRef.current = null;
+    if (abortRef.current !== controller) return;
+    abortRef.current = null;
 
+    if (
+      restoreDraft !== undefined && !restoreBlocked &&
+      (result.ok ? streamError : result.code !== "duplicate_in_progress")
+    ) {
+      setDraft((current) => draftAfterInterruptedTurn(current, restoreDraft));
+    }
     if (result.ok) {
       dispatch({ type: "stream_closed" });
-      onAnnounce("Genie finished the reply.");
+      onAnnounce(streamError ? "Genie could not finish the reply." : "Genie finished the reply.");
       return;
     }
     if (result.code === "aborted" || controller.signal.aborted) {
@@ -185,7 +198,7 @@ export function ChatPanel({
   }
 
   async function sendMessage(textOverride?: string) {
-    if (streaming) return;
+    if (streaming || abortRef.current) return;
     const text = (textOverride ?? draft).trim();
     if (text.length === 0) return;
     if (text.length > MAX_MESSAGE_LENGTH) {
@@ -194,7 +207,8 @@ export function ChatPanel({
     }
     setInputError(null);
     setPendingTranscript(null);
-    if (textOverride === undefined) setDraft("");
+    const fromComposer = textOverride === undefined;
+    if (fromComposer) setDraft("");
 
     const messageId = newClientId("client");
     dispatch({
@@ -204,15 +218,18 @@ export function ChatPanel({
       assistantMessageId: newClientId("assistant"),
       text,
     });
-    await runStream(messageId, text);
+    await runStream(messageId, text, fromComposer ? text : undefined);
   }
 
   async function retryLast() {
-    if (streaming || !state.lastTurn) return;
+    if (streaming || abortRef.current || !state.lastTurn || !state.messages.at(-1)?.retryable) return;
     setInputError(null);
+    const retryText = state.lastTurn.text;
+    const restoreDraft = draft.trim() === retryText.trim() ? retryText : undefined;
+    if (restoreDraft !== undefined) setDraft("");
     const messageId = newClientId("client");
     dispatch({ type: "retry", assistantMessageId: newClientId("assistant"), messageId });
-    await runStream(messageId, state.lastTurn.text);
+    await runStream(messageId, retryText, restoreDraft);
   }
 
   function stopStreaming() {
