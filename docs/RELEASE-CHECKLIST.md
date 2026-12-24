@@ -75,9 +75,9 @@ The production build was verified in a temporary copy with **no `.env*` files an
 
 ## 6. Paid-provider quotas and capacity
 
-- Groq: confirm `openai/gpt-oss-120b` is available on the project tier; set `GROQ_SERVICE_TIER=auto` only if Flex is enabled. Chat retries only HTTP 429/498 before a stream starts, waits at most 15 s total and at most twice; it never replays a tool/order. The observed tier has 8,000 TPM and requests about 12 s waits; monitor Groq rate-limit headers and quota for the evaluation window.
+- Groq: confirm `openai/gpt-oss-120b` is available on the project tier; set `GROQ_SERVICE_TIER=auto` only if Flex is enabled. Chat retries only HTTP 429/498 before a stream starts, waits at most 30 s total and at most twice; it never replays a tool/order. Task 16 observed 8,000 TPM and `Retry-After` 17–26 s, plus a small daily request allowance; monitor Groq rate-limit headers and quota for the evaluation window.
 - Supabase: check Auth rate limits, database size, connection limits and project pause/usage limits for the judging window.
-- Vercel: check function timeouts match chat limits (turn limit 60 s, model call 25 s, tool 15 s, placement 20 s). Vercel Hobby/Pro limits may require adjusting nothing in code if within existing limits; verify.
+- Vercel: check function timeouts match chat limits (turn limit 60 s, model call 40 s, tool 15 s, placement 20 s). Vercel Hobby/Pro limits may require adjusting nothing in code if within existing limits; verify.
 - No paid mapping API, payment gateway or courier service is used. Deliveries and orders are simulated.
 
 ## 7. Hosted functional verification (Incognito walkthrough)
@@ -157,3 +157,11 @@ npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-m
 - Offline checks re-ran green after Task 15 fixes: 65 files / 617 tests + build, integration 20/20, catalogue validate/verify (120 / 3,000; 316 schema checks), eval validate 40/40, simulated smoke `eval-reports/task15-smoke-1798120524`, security scan 228 files clean, `git diff --check` clean.
 - Mocked browser journey completed 23/23 steps on a local production build with isolated `/api/*` mocks: ordering, second approval, stale search/cart, session expiry, quota error states, interrupted/stopped streams, dialog focus/Escape, themes at 320–1440 px, 200% zoom equivalent, reduced motion, WebGL and SVG fallback. No live/hosted check ran.
 - Task 15 builds on `668296b`. See `docs/TASK-15-UX-REPORT.md` for defects, evidence, remaining gaps and the separate Task 16 live-test plan.
+
+## Task 16 note (24 December 2026)
+
+- Final offline checks pass (66 files / 631 tests, integration 20/20, catalogue 120/3,000 + 316 schema checks, eval validate 40/40, simulated smoke 9 fixtures in `eval-reports/task16-smoke-final3`, security scan 234 files clean, diff check clean). Controlled browser regression passed 24/24 steps including the inline cart card and provider-failure scenarios.
+- Evaluation runner supports `--max-model-calls <n>` and `--max-total-tokens <n>`; the live runs used them. Pass remaining caps on every resume within the owner's approval; the run stops before the next model turn and exits 3 at a cap.
+- Live results: preflight 3/3 after fixing Groq `null` optional-argument rejection; `core28` 19/28 (67.9%) with 25 completed, 3 provider-rate-limit errors, 0 safety violations; preflight + core28 usage 84 model calls / 218,710 tokens. Hosted browser journey and live MCP SDK checks passed on the local production app with hosted Supabase. Raw reports stay in ignored `eval-reports/`.
+- Before deployment: Gemini deploys the reviewed Task 16 revision with `docs/GEMINI-DEPLOYMENT-HANDOFF.md`; confirm exposed credentials were replaced; do not rerun migrations or reimport the catalogue; do not paste secrets.
+- Known gaps: prompt-quality issue on diet-only and unavailable-dish bulk requests (lists options instead of preview), local `/mcp` only (deployed endpoint and Inspector pending), voice declined, deployed-origin smoke tests pending.
