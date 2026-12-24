@@ -565,9 +565,13 @@ export function BrowsePanel({
               />
             </div>
             <div className="flex gap-2">
-              <Button type="submit" disabled={loading} className="min-h-12 flex-1 sm:flex-none sm:px-6">
+              <Button
+                type="submit"
+                aria-busy={loading}
+                className="min-h-12 flex-1 sm:flex-none sm:px-6"
+              >
                 <SearchIcon className="h-4 w-4" />
-                {loading ? "Finding…" : "Find food"}
+                Find food
               </Button>
               <Button
                 variant="secondary"
@@ -592,13 +596,12 @@ export function BrowsePanel({
                 key={chip.key}
                 type="button"
                 aria-pressed={chip.active}
-                disabled={loading}
                 onClick={() => toggleQuick(chip.key)}
                 className={`pressable inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium ${
                   chip.active
                     ? "border-leaf bg-leaf-soft font-semibold text-ink"
                     : "border-line bg-surface text-ink hover:border-line-strong"
-                } disabled:opacity-55`}
+                }`}
               >
                 {chip.key === "vegOnly" ? <LeafBadge vegType="veg" /> : null}
                 {chip.label}
@@ -609,8 +612,7 @@ export function BrowsePanel({
               <button
                 type="button"
                 onClick={clearFilters}
-                disabled={loading}
-                className="pressable inline-flex min-h-10 items-center rounded-full px-3 text-sm font-semibold text-secondary underline underline-offset-2 hover:text-ink disabled:opacity-55"
+                className="pressable inline-flex min-h-10 items-center rounded-full px-3 text-sm font-semibold text-secondary underline underline-offset-2 hover:text-ink"
               >
                 Clear filters
               </button>

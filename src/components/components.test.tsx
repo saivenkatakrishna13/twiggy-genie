@@ -5,6 +5,7 @@ import type { OrderStatusEventData } from "@/lib/chat/events";
 import type { Profile } from "@/lib/profile/schema";
 import type { ChatMessage } from "@/lib/web/chat-state";
 import { AuthPanel } from "./AuthPanel";
+import { BrowsePanel } from "./BrowsePanel";
 import { CartPanel } from "./CartPanel";
 import { ChatMessageCard } from "./ChatMessageCard";
 import { ChatPanel } from "./ChatPanel";
@@ -197,6 +198,31 @@ describe("ProfilePanel", () => {
     expect(markup).toContain("Save profile");
     expect(markup).toContain("Peanut");
     expect(markup).toContain("Tree nut");
+  });
+});
+
+describe("BrowsePanel loading state", () => {
+  it("keeps search and quick filters usable while a search is in flight", () => {
+    const markup = renderToStaticMarkup(
+      <BrowsePanel
+        profile={profile}
+        cart={null}
+        cartBusy={false}
+        onAddDish={asyncNoop}
+        onEditProfile={noop}
+        onSessionExpired={noop}
+        onAskGenie={noop}
+      />,
+    );
+    expect(markup).toContain("Finding restaurants in");
+    expect(markup).toContain("aria-busy=\"true\"");
+    const submit = markup.match(/<button[^>]*type="submit"[^>]*>/)?.[0] ?? "";
+    expect(submit).not.toBe("");
+    expect(submit).not.toMatch(/ disabled(=|\s|>)/);
+    const chip = markup.match(/<button[^>]*aria-pressed="false"[^>]*>/)?.[0] ?? "";
+    expect(chip).not.toBe("");
+    expect(chip).not.toMatch(/ disabled(=|\s|>)/);
+    expect(markup).toContain("Veg");
   });
 });
 
