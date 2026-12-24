@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
 import { streamText, tool, type ModelMessage, type ToolSet } from "ai";
 import { groqChatSettings } from "@/lib/ai/groq";
 import { openMcpClient, type McpClientHandle } from "@/lib/ai/mcp-client";
@@ -58,6 +59,12 @@ const MAX_HISTORY_MESSAGES = 12;
 const MAX_ASSISTANT_SAVE_CHARS = 8000;
 const MAX_TEXT_DELTA_CHARS = 4000;
 
+// Chat-only flag: the server previews right after the last add, which saves a
+// whole model call. It is removed before the strict MCP tool is called.
+const chatAddToCartSchema = addToCartToolInputSchema.safeExtend({
+  preview_next: z.boolean().optional(),
+});
+
 const MODEL_TOOL_DEFINITIONS = {
   search_restaurants: {
     description:
@@ -71,8 +78,8 @@ const MODEL_TOOL_DEFINITIONS = {
   },
   add_to_cart: {
     description:
-      "Add a dish to the cart, or edit it with mode swap, set_quantity or remove. Prices and safety checks come from the server.",
-    schema: addToCartToolInputSchema,
+      "Add a dish to the cart, or edit it with mode swap, set_quantity or remove. Prices and safety checks come from the server. Set preview_next true on the last dish only when the customer asked for a meal or an order; it runs preview_order at once. Omit it when they only add to or change the cart.",
+    schema: chatAddToCartSchema,
   },
   view_cart: {
     description: "Return the current user's cart items, quantities, totals and warnings.",
@@ -719,6 +726,18 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
         });
       }
 
+      let previewRequested = false;
+      let addFailed = toolInputErrors.length > 0;
+      // Append the preview as an ordinary matched call, so its result, events
+      // and approval gate use the same path as a call made by the model.
+      const queuePreview = (call: { toolCallId: string }) => {
+        if (!previewRequested || addFailed || call !== toolCalls.at(-1)) return;
+        previewRequested = false;
+        const preview = { toolCallId: `${call.toolCallId}-preview`, toolName: "preview_order", input: {} };
+        toolCalls.push(preview);
+        assistantParts.push({ type: "tool-call", ...preview });
+      };
+
       for (const call of toolCalls) {
         const definition = MODEL_TOOL_DEFINITIONS[call.toolName as ModelToolName];
         if (!definition) {
@@ -739,6 +758,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
         context.emit({ type: "tool_start", tool: call.toolName });
         const parsedArgs = definition.schema.safeParse(stripNullValues(call.input));
         if (!parsedArgs.success) {
+          if (call.toolName === "add_to_cart") addFailed = true;
           context.emit({ type: "tool_finish", tool: call.toolName, ok: false });
           resultParts.push({
             type: "tool-result",
@@ -781,6 +801,11 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
             continue;
           }
         }
+        if (call.toolName === "add_to_cart") {
+          const { preview_next: previewNext, ...cartArgs } = args;
+          args = cartArgs;
+          if (previewNext === true) previewRequested = true;
+        }
         if (call.toolName === "add_to_cart" && typeof args.idempotency_key !== "string") {
           args = {
             ...args,
@@ -817,6 +842,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
         }
 
         if (!outcome.ok) {
+          if (call.toolName === "add_to_cart") addFailed = true;
           context.emit({ type: "tool_finish", tool: call.toolName, ok: false });
           resultParts.push({
             type: "tool-result",
@@ -921,6 +947,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
                 : serialized,
           },
         });
+        queuePreview(call);
       }
 
       if (stopped) break;

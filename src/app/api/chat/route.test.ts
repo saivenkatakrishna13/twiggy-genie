@@ -570,6 +570,90 @@ describe("POST /api/chat", () => {
     expect(quantity).toBe(1);
   });
 
+  it("previews a requested order right after the last add without another model call", async () => {
+    const harness = await createHarness();
+    harness.groq.enqueue({
+      kind: "tool",
+      calls: [
+        { id: "call-one", name: "add_to_cart", args: { dish_id: "D2001", preview_next: true } },
+        { id: "call-two", name: "add_to_cart", args: { dish_id: "D2005", preview_next: null } },
+      ],
+    });
+    const ordered = await runChat(harness, {
+      message: "Order paneer tikka and tree nut korma",
+      message_id: nextId("order"),
+    });
+    expect(eventsOfType(ordered.events, "error")).toEqual([]);
+    expect(eventsOfType(ordered.events, "tool_start").map((event) => event.tool)).toEqual([
+      "add_to_cart",
+      "add_to_cart",
+      "preview_order",
+    ]);
+    const previews = eventsOfType(ordered.events, "preview");
+    expect(previews).toHaveLength(1);
+    expect(previews[0]?.preview.items).toHaveLength(2);
+    expect(eventsOfType(ordered.events, "approval_required")).toHaveLength(1);
+    expect(eventsOfType(ordered.events, "order_status")).toEqual([]);
+    expect(harness.groq.requests).toHaveLength(1);
+    expect(eventsOfType(ordered.events, "end")[0]?.usage).toMatchObject({
+      model_calls: 1,
+      tool_calls: 3,
+    });
+  });
+
+  it.each([
+    ["an unavailable dish", { dish_id: "D9999" }],
+    ["invalid arguments", { dish_id: "D2005", mode: "set_quantity" }],
+  ])("does not preview when an add in the same order fails with %s", async (_name, badArgs) => {
+    const harness = await createHarness();
+    harness.groq.enqueue(
+      {
+        kind: "tool",
+        calls: [
+          { id: "call-bad", name: "add_to_cart", args: badArgs },
+          { id: "call-good", name: "add_to_cart", args: { dish_id: "D2001", preview_next: true } },
+        ],
+      },
+      { kind: "text", text: "One dish is not available." },
+    );
+    const ordered = await runChat(harness, {
+      message: "Order both",
+      message_id: nextId("order-partial"),
+    });
+    expect(eventsOfType(ordered.events, "preview")).toEqual([]);
+    expect(eventsOfType(ordered.events, "approval_required")).toEqual([]);
+    expect(harness.groq.requests).toHaveLength(2);
+  });
+
+  it("returns a failed automatic preview to the model as a matched tool call", async () => {
+    const harness = await createHarness();
+    harness.groq.enqueue(
+      {
+        kind: "tool",
+        calls: [{ id: "call-add", name: "add_to_cart", args: { dish_id: "D2001", preview_next: true } }],
+      },
+      { kind: "text", text: "The preview is not available right now." },
+    );
+    const router = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/rpc/create_order_confirmation")) return new Response("{}", { status: 500 });
+      return router(input, init);
+    }) as typeof fetch);
+    const ordered = await runChat(harness, { message: "Order paneer tikka", message_id: nextId("order-fail") });
+    expect(eventsOfType(ordered.events, "approval_required")).toEqual([]);
+    const messages = harness.groq.requests[1]?.messages as {
+      role: string;
+      tool_call_id?: string;
+      tool_calls?: { id: string; function: { name: string } }[];
+    }[];
+    const calls = messages.flatMap((message) => message.tool_calls ?? []);
+    expect(calls.map((call) => call.function.name)).toEqual(["add_to_cart", "preview_order"]);
+    expect(messages.filter((message) => message.role === "tool").map((message) => message.tool_call_id)).toEqual(
+      calls.map((call) => call.id),
+    );
+  });
+
   it("requires both explicit approvals for totals above ₹2,000", async () => {
     const harness = await createHarness();
     const { conversationId, previewEvents, previewRaw } = await addAndPreview(harness, {

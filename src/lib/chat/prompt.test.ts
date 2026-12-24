@@ -58,6 +58,8 @@ describe("Genie system prompt", () => {
     expect(prompt).toContain("one or two dish keywords");
     expect(prompt).toContain("call add_to_cart with the dish id");
     expect(prompt).toContain("then call preview_order");
+    expect(prompt).toContain("preview_next true on the last dish");
+    expect(prompt).toContain("omit preview_next, do not call preview_order");
     expect(prompt).toContain("do not call it twice");
     expect(prompt).toContain("same quantity");
     expect(prompt).toContain("second approval");
