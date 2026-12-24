@@ -48,3 +48,13 @@ Status labels: **PASS** (verified offline by code and tests), **PARTIAL** (some 
 - `npm run catalogue:validate` and `npm run catalogue:verify` confirm 120 restaurants, 3,000 dishes, 111 open / 9 closed, 25 dishes per restaurant, six cities and 316 schema checks.
 - `npm run eval:validate` confirms 40 official intents and unchanged `core28` (IDs 1–28). No official intent or dataset record was edited.
 - The app uses real catalogue services and MCP tools; there is no fake storefront or hardcoded AI answer path in runtime code.
+
+## Task 16 note (24 December 2026)
+
+- Offline baseline and controlled browser regression completed (final: 66 files / 629 tests; 24/24 mocked browser steps; 40/40 official intents valid; `core28` = IDs 1–28 unchanged; simulated smoke 9 fixtures; security scan 234 files clean).
+- Live preflight cases 7, 4, 1 passed 3/3 after fixing Groq `null` optional-argument rejection; official `core28` completed (resumed on one unchanged revision): 28 attempted, 25 completed, 19 passed → **19/28 = 67.9%**, 0 diet/allergen/budget/confirmation/high-value violations, 3 provider rate-limit errors.
+- Hosted auth and live UI ordering journey verified with two confirmed dedicated browser accounts: sign in, profile, browse/filter, cart quantity, preview, placed simulated order, timeline, cancel, refresh persistence, sign out, zero console errors.
+- Live MCP SDK verification passed all 8 tools, idempotency/confirmation replay protection, structured errors, unauthenticated 401 and cross-account isolation. Local `/mcp` with hosted Supabase verified; deployed `/mcp` and Inspector remain pending Gemini/owner.
+- Voice testing was declined for Task 16; live transcription not verified. Deployed Vercel checks are pending Gemini.
+- Remaining model-quality gap: diet-only requests and unavailable-dish bulk orders still return safe lists instead of a cart+preview; prompt revisions reduced unnecessary clarifications but did not fully fix this. No safety rule was weakened.
+- See `docs/TASK-16-LIVE-VALIDATION.md`, `docs/EVALUATION-RESULTS.md` and `docs/GEMINI-DEPLOYMENT-HANDOFF.md`.
