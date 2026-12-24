@@ -142,6 +142,7 @@ export const recoverableErrorEventSchema = z.strictObject({
   type: z.literal("error"),
   code: z.string().min(1).max(64),
   message: z.string().min(1).max(300),
+  retry_after_seconds: z.number().int().min(1).max(120).optional(),
 });
 
 export const endEventSchema = z.strictObject({

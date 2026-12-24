@@ -1218,4 +1218,116 @@ describe("POST /api/chat", () => {
     expect(harness.groq.requests).toHaveLength(0);
     expect(harness.chat.state.messages).toHaveLength(0);
   });
+
+  it("shows one error notice without duplicate assistant text and allows a fresh retry", async () => {
+    const harness = await createHarness([{ kind: "error", status: 500 }]);
+    const failed = await runChat(harness, {
+      message: "Budget ₹300 mein accha dinner suggest karo",
+      message_id: nextId("single-error"),
+    });
+    const error = eventsOfType(failed.events, "error")[0];
+    expect(error?.code).toBe("model_unavailable");
+    expect(eventsOfType(failed.events, "text_delta")).toEqual([]);
+    expect(failed.raw.split("The assistant is not available right now.").length - 1).toBe(1);
+    // The failed reply is not saved as an assistant message, so a retry can run.
+    expect(harness.chat.state.messages.filter((row) => row.role === "assistant")).toEqual([]);
+
+    harness.groq.enqueue({ kind: "text", text: "Here are three safe options." });
+    const retried = await runChat(harness, {
+      message: "Budget ₹300 mein accha dinner suggest karo",
+      message_id: nextId("fresh-retry"),
+    });
+    expect(eventsOfType(retried.events, "error")).toEqual([]);
+    expect(
+      eventsOfType(retried.events, "text_delta")
+        .map((event) => event.text)
+        .join(""),
+    ).toBe("Here are three safe options.");
+    expect(harness.chat.state.messages.filter((row) => row.role === "assistant")).toHaveLength(1);
+  });
+
+  it("returns the provider retry time on a prolonged 429 and separates auth failures", async () => {
+    const harness = await createHarness([{ kind: "error", status: 429, retryAfter: "60" }]);
+    const limited = await runChat(harness, { message: "Suggest dinner", message_id: nextId("limit") });
+    const error = eventsOfType(limited.events, "error")[0];
+    expect(error?.code).toBe("model_rate_limited");
+    expect(error?.message).toContain("60 seconds");
+    expect(limited.raw).not.toContain("Provider diagnostic");
+
+    harness.groq.enqueue({ kind: "error", status: 401 });
+    const denied = await runChat(harness, { message: "Suggest dinner", message_id: nextId("auth") });
+    expect(eventsOfType(denied.events, "error")[0]?.code).toBe("model_auth_error");
+    expect(denied.raw).not.toContain("Provider diagnostic");
+  });
+
+  it("shows verified search results when the model fails after a successful search", async () => {
+    const harness = await createHarness([
+      { kind: "tool", calls: [{ id: "call-search", name: "search_restaurants", args: {} }] },
+      { kind: "error", status: 500 },
+    ]);
+    const { events, raw } = await runChat(harness, {
+      message: "Suggest something under 300",
+      message_id: nextId("fallback"),
+    });
+    expect(eventsOfType(events, "error")[0]?.code).toBe("model_unavailable");
+    const text = eventsOfType(events, "text_delta")
+      .map((event) => event.text)
+      .join("");
+    expect(text).toContain("Verified options from the menu search");
+    expect(text).toContain("Paneer Tikka");
+    expect(text).toContain("Spice Route");
+    expect(text).toContain("₹200");
+    expect(raw).not.toContain("Provider diagnostic");
+    // The fallback is display-only and is not saved as a model reply.
+    expect(harness.chat.state.messages.filter((row) => row.role === "assistant")).toEqual([]);
+  });
+
+  it("reuses a cached read-only tool result for duplicate calls in the same turn", async () => {
+    const harness = await createHarness([
+      {
+        kind: "tool",
+        calls: [
+          { id: "call-a", name: "search_restaurants", args: {} },
+          { id: "call-b", name: "search_restaurants", args: {} },
+        ],
+      },
+      { kind: "text", text: "Done checking." },
+    ]);
+    const { events } = await runChat(harness, { message: "Find dinner", message_id: nextId("dedupe") });
+    expect(eventsOfType(events, "error")).toEqual([]);
+    expect(eventsOfType(events, "tool_start")).toHaveLength(2);
+    expect(eventsOfType(events, "tool_finish")).toHaveLength(2);
+    const end = eventsOfType(events, "end")[0];
+    expect(end?.usage.tool_calls).toBe(1);
+    expect(end?.usage.model_calls).toBe(2);
+  });
+
+  it("bounds stored history sent to the model", async () => {
+    const harness = await createHarness([{ kind: "text", text: "Short answer." }]);
+    const conversation = harness.chat.seedConversation(harness.userIdA);
+    for (let index = 0; index < 16; index++) {
+      harness.chat.seedUserMessage({
+        conversationId: conversation.id,
+        userId: harness.userIdA,
+        content: `old user ${index} ${"y".repeat(1500)}`,
+      });
+      harness.chat.seedAssistantReply(
+        conversation.id,
+        harness.userIdA,
+        `old assistant ${index} ${"z".repeat(1500)}`,
+      );
+    }
+    const { events } = await runChat(harness, {
+      message: "And now?",
+      conversation_id: conversation.id,
+      message_id: nextId("history"),
+    });
+    expect(eventsOfType(events, "error")).toEqual([]);
+    const sent = harness.groq.requests[0].messages as { role: string; content: unknown }[];
+    const history = sent.filter((message) => message.role !== "system");
+    expect(history.length).toBeLessThanOrEqual(12);
+    expect(history[history.length - 1].content).toBe("And now?");
+    expect(JSON.stringify(history)).not.toContain("old user 0 ");
+    expect(JSON.stringify(history).length).toBeLessThan(7000);
+  });
 });

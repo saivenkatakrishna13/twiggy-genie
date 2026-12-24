@@ -201,11 +201,15 @@ describe("integration: Genie chat, streaming reliability and voice", () => {
     expect(failed.raw).not.toContain("Provider diagnostic");
     expect(failed.raw).not.toContain("diagnostic");
     expect(eventsOfType(failed.events, "order_status")).toEqual([]);
+    expect(eventsOfType(failed.events, "text_delta")).toEqual([]);
     expect(h.groq.requests).toHaveLength(5);
 
+    // The failure shows one error notice and is never saved as a reply, so the
+    // user cannot see the same error twice or have a retry replay it.
     const assistants = h.chat.state.messages.filter((row) => row.role === "assistant");
-    expect(assistants).toHaveLength(2);
-    expect(JSON.stringify(assistants[assistants.length - 1])).toContain("try again");
+    expect(assistants).toHaveLength(1);
+    expect(JSON.stringify(assistants)).not.toContain("try again");
+    expect(failed.raw.split("try again").length - 1).toBe(1);
     expect(h.fake.state.calls.filter((call) => call.path === "/rest/v1/rpc/place_order")).toEqual(
       [],
     );

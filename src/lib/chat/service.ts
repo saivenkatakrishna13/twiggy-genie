@@ -6,6 +6,12 @@ import { openMcpClient, type McpClientHandle } from "@/lib/ai/mcp-client";
 import { readProfile } from "@/lib/profile/store";
 import { buildSystemPrompt } from "./prompt";
 import {
+  READ_ONLY_MODEL_TOOLS,
+  buildModelHistory,
+  buildVerifiedFallback,
+  projectToolResultForModel,
+} from "./model-context";
+import {
   addToCartToolInputSchema,
   emptyInputSchema,
   getMenuInputSchema,
@@ -46,9 +52,8 @@ const MAX_MODEL_STEPS = 6;
 const MODEL_TIMEOUT_MS = 25_000;
 const TURN_TIMEOUT_MS = 60_000;
 const TOOL_TIMEOUT_MS = 15_000;
-const MAX_TOOL_RESULT_CHARS = 12_000;
-const MAX_HISTORY_MESSAGES = 24;
-const MAX_HISTORY_MESSAGE_CHARS = 2000;
+const MAX_TOOL_RESULT_CHARS = 8000;
+const MAX_HISTORY_MESSAGES = 12;
 const MAX_ASSISTANT_SAVE_CHARS = 8000;
 const MAX_TEXT_DELTA_CHARS = 4000;
 
@@ -283,29 +288,77 @@ async function saveAssistant(context: RunContext, content: string): Promise<void
   });
 }
 
+// A failed turn shows one clear error notice. It never writes the error text as
+// an assistant message, so the reply is not duplicated and a later retry is
+// not answered with the stored error.
+type FailTurnOptions = { emitText?: boolean; save?: boolean; retryAfterSeconds?: number };
 async function failTurn(
   context: RunContext,
   code: string,
   message: string,
-  options: { emitText?: boolean; save?: boolean } = {},
+  options: FailTurnOptions = {},
 ): Promise<void> {
-  context.emit({ type: "error", code, message });
-  if (options.emitText) {
-    emitText(context, message);
-  }
-  if (options.save !== false) {
-    await saveAssistant(context, message);
-  }
+  void options.emitText;
+  void options.save;
+  context.emit({
+    type: "error",
+    code,
+    message,
+    ...(options.retryAfterSeconds !== undefined
+      ? { retry_after_seconds: options.retryAfterSeconds }
+      : {}),
+  });
   emitEnd(context);
 }
 
-function classifyModelError(error: unknown): { code: string; message: string } {
+function headerRetryAfter(error: unknown): number | null {
+  const record = typeof error === "object" && error !== null ? (error as Record<string, unknown>) : {};
+  const cause = typeof record.cause === "object" && record.cause !== null
+    ? (record.cause as Record<string, unknown>)
+    : {};
+  for (const source of [record.responseHeaders, cause.responseHeaders]) {
+    if (typeof source !== "object" || source === null) continue;
+    const match = Object.entries(source as Record<string, unknown>).find(
+      ([key]) => key.toLowerCase() === "retry-after",
+    );
+    if (!match) continue;
+    const value = typeof match[1] === "string" ? match[1].trim() : String(match[1]);
+    if (/^\d+(\.\d+)?$/.test(value)) {
+      const seconds = Math.ceil(Number(value));
+      if (seconds >= 1 && seconds <= 120) return seconds;
+    }
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) {
+      const seconds = Math.ceil((date - Date.now()) / 1000);
+      if (seconds >= 1 && seconds <= 120) return seconds;
+    }
+  }
+  return null;
+}
+
+// Distinguish provider auth failures, quota/overload limits and timeouts from
+// ordinary application errors without exposing provider diagnostics.
+function classifyModelError(error: unknown): {
+  code: string;
+  message: string;
+  retryAfterSeconds?: number;
+} {
   const status = (error as { statusCode?: number })?.statusCode;
   const name = (error as { name?: string })?.name;
+  if (status === 401 || status === 403) {
+    return {
+      code: "model_auth_error",
+      message: "Genie is not configured correctly right now. Please try again later.",
+    };
+  }
   if (status === 429 || status === 498) {
+    const retry = headerRetryAfter(error);
     return {
       code: "model_rate_limited",
-      message: "The assistant is busy right now. Please try again in a moment.",
+      message: retry
+        ? `The assistant is busy right now. Please try again in about ${retry} seconds.`
+        : "The assistant is busy right now. Please try again in a moment.",
+      ...(retry !== null ? { retryAfterSeconds: retry } : {}),
     };
   }
   if (name === "AbortError" || name === "TimeoutError") {
@@ -528,14 +581,13 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
         }
       : null;
     const systemPrompt = buildSystemPrompt(profile);
-    const modelMessages: ModelMessage[] = history.data.map((entry) => ({
-      role: entry.role,
-      content: entry.content.slice(0, MAX_HISTORY_MESSAGE_CHARS),
-    }));
+    const modelMessages: ModelMessage[] = buildModelHistory(history.data) as ModelMessage[];
     const cancellationId = requestedCancellation(message);
 
     let assistantText = "";
     let stopped = false;
+    let verifiedFallback: string | null = null;
+    const readCache = new Map<string, { ok: true; data: Record<string, unknown> }>();
 
     for (let step = 0; step < MAX_MODEL_STEPS; step++) {
       if (turnSignal.aborted) {
@@ -553,8 +605,9 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
           abortSignal: callSignal,
         });
       } catch (error) {
+        if (context.signal.aborted) return;
         const mapped = classifyModelError(error);
-        await failTurn(context, mapped.code, mapped.message, { emitText: true });
+        await failTurn(context, mapped.code, mapped.message, mapped);
         return;
       }
 
@@ -608,7 +661,10 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
           return;
         }
         const mapped = classifyModelError(streamError);
-        await failTurn(context, mapped.code, mapped.message, { emitText: true });
+        if (verifiedFallback && assistantText.trim().length === 0) {
+          emitText(context, verifiedFallback);
+        }
+        await failTurn(context, mapped.code, mapped.message, mapped);
         return;
       }
       if (toolCalls.length === 0 && toolInputErrors.length === 0) {
@@ -725,11 +781,33 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
           };
         }
 
-        const outcome = await mcp.callTool(call.toolName, args, {
-          signal: turnSignal,
-          timeoutMs: TOOL_TIMEOUT_MS,
-        });
-        context.usage.toolCalls += 1;
+        const cacheKey = `${call.toolName}:${JSON.stringify(args)}`;
+        const cached = READ_ONLY_MODEL_TOOLS.has(call.toolName) ? readCache.get(cacheKey) : undefined;
+        let outcome: Awaited<ReturnType<McpClientHandle["callTool"]>>;
+        if (cached) {
+          outcome = cached;
+        } else {
+          outcome = await mcp.callTool(call.toolName, args, {
+            signal: turnSignal,
+            timeoutMs: TOOL_TIMEOUT_MS,
+          });
+          context.usage.toolCalls += 1;
+          if (outcome.ok && READ_ONLY_MODEL_TOOLS.has(call.toolName)) {
+            readCache.set(cacheKey, outcome);
+          }
+          // Request-local invalidation after mutations. Never share this cache
+          // across requests or users.
+          if (outcome.ok && call.toolName === "add_to_cart") {
+            for (const key of [...readCache.keys()]) {
+              if (key.startsWith("view_cart:")) readCache.delete(key);
+            }
+          }
+          if (outcome.ok && call.toolName === "cancel_order") {
+            for (const key of [...readCache.keys()]) {
+              if (key.startsWith("track_order:") || key.startsWith("view_cart:")) readCache.delete(key);
+            }
+          }
+        }
 
         if (!outcome.ok) {
           context.emit({ type: "tool_finish", tool: call.toolName, ok: false });
@@ -821,7 +899,9 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
         }
 
         context.emit({ type: "tool_finish", tool: call.toolName, ok: true });
-        const serialized = JSON.stringify(data);
+        const fallback = buildVerifiedFallback(call.toolName, data);
+        if (fallback) verifiedFallback = fallback;
+        const serialized = JSON.stringify(projectToolResultForModel(call.toolName, data));
         resultParts.push({
           type: "tool-result",
           toolCallId: call.toolCallId,

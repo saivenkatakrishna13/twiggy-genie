@@ -22,6 +22,7 @@
     "eval:smoke": "tsx scripts/eval.ts --simulated",
     "eval:live": "tsx scripts/eval.ts --live",
     "security:scan": "tsx scripts/secret-scan.ts",
+    "context:measure": "tsx scripts/chat-context-measure.ts",
     "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
