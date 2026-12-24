@@ -677,6 +677,23 @@ describe("POST /api/chat", () => {
     }
   });
 
+  it("tells the customer when the previewed dish replaces food that was not found", async () => {
+    const order = async (q: string, message: string) => {
+      const harness = await createHarness();
+      harness.groq.enqueue(
+        { kind: "tool", calls: [{ id: "find", name: "search_restaurants", args: { q } }] },
+        { kind: "tool", calls: [{ id: "add", name: "add_to_cart", args: { dish_id: "D2001", preview_next: true } }] },
+      );
+      const chat = await runChat(harness, { message, message_id: nextId("substitute") });
+      expect(eventsOfType(chat.events, "preview")).toHaveLength(1);
+      return eventsOfType(chat.events, "text_delta").map((event) => event.text).join("");
+    };
+    expect(await order("paneer biryani", "order a paneer biryani")).toBe(
+      "I could not find “paneer biryani”, so this preview shows Paneer Tikka instead. Say no if you would like something else.",
+    );
+    expect(await order("paneer tikka", "order a paneer tikka")).toBe("");
+  });
+
   it("does not preview the old cart when the requested food was not added", async () => {
     const harness = await createHarness();
     const { conversationId } = await addAndPreview(harness);

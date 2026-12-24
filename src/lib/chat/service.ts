@@ -631,6 +631,7 @@ async function runModelTurn(
     let stopped = false;
     let verifiedFallback: string | null = null;
     const readCache = new Map<string, { ok: true; data: Record<string, unknown> }>();
+    let missingFood: string | null = null;
     let lookedForFood = false;
     let cartChanged = false;
     let fallback: ReturnType<typeof geminiFallbackSettings> = null;
@@ -983,7 +984,13 @@ async function runModelTurn(
 
         const data = outcome.data;
         if (call.toolName === "add_to_cart") cartChanged = true;
-        if (call.toolName === "search_restaurants" || call.toolName === "get_menu") lookedForFood = true;
+        if (call.toolName === "search_restaurants" || call.toolName === "get_menu") {
+          lookedForFood = true;
+          const found = call.toolName === "get_menu" ? data.dishes : data.results;
+          if (missingFood === null && typeof args.q === "string" && Array.isArray(found) && found.length === 0) {
+            missingFood = args.q.trim();
+          }
+        }
         if (call.toolName === "add_to_cart" || call.toolName === "view_cart") {
           const summary = toCartSummary(data.cart);
           if (summary) {
@@ -1025,6 +1032,13 @@ async function runModelTurn(
               { emitText: true },
             );
             return;
+          }
+          const items = previewResult.preview.items.map((item) => item.name);
+          const wanted = missingFood?.toLowerCase().replace(/s$/, "");
+          if (wanted && stepText.trim().length === 0 && !items.some((name) => name.toLowerCase().includes(wanted))) {
+            const note = `I could not find “${missingFood}”, so this preview shows ${items.join(", ")} instead. Say no if you would like something else.`;
+            emitText(context, note);
+            assistantText = assistantText ? `${assistantText}\n${note}` : note;
           }
           context.emit({ type: "preview", preview: previewResult.preview });
           const question = orderApprovalQuestion(previewResult.preview.total_inr);
