@@ -149,5 +149,11 @@ npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-m
 - Hosted `/mcp` with MCP Inspector and a third-party client (live SDK client checks passed).
 - Live 25+ official-intent evaluation with real recorded results.
 - Final credential rotation and secret review before deployment.
-- Commit/push Task 13 + Task 14 changes, verify the deployed revision, then run the final Incognito smoke and record real core28 results (preflight first).
+- Confirm Task 15 is included, verify the deployed revision, then run the final Incognito smoke and record real core28 results (preflight first).
 - Live evaluation command reminder: `npm run eval:live -- --target <origin> --case 7,4,1 --no-approvals --out eval-reports/live-task14-preflight --pace-ms 65000 --turn-pace-ms 15000`, then `--subset core28 --out eval-reports/live-task14 ...`; add `--resume` after cooldown only in the same directory/selection.
+
+## Task 15 UX follow-up (24 December 2026)
+
+- Offline checks re-ran green after Task 15 fixes: 65 files / 617 tests + build, integration 20/20, catalogue validate/verify (120 / 3,000; 316 schema checks), eval validate 40/40, simulated smoke `eval-reports/task15-smoke-1798120524`, security scan 228 files clean, `git diff --check` clean.
+- Mocked browser journey completed 23/23 steps on a local production build with isolated `/api/*` mocks: ordering, second approval, stale search/cart, session expiry, quota error states, interrupted/stopped streams, dialog focus/Escape, themes at 320–1440 px, 200% zoom equivalent, reduced motion, WebGL and SVG fallback. No live/hosted check ran.
+- Task 15 builds on `668296b`. See `docs/TASK-15-UX-REPORT.md` for defects, evidence, remaining gaps and the separate Task 16 live-test plan.

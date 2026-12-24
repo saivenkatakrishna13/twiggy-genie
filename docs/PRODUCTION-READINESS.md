@@ -58,7 +58,7 @@ Run `npm run env:check -- --mode production` with the real shell environment bef
 
 ## Pre-deployment checklist for Codex
 
-1. Review and commit Task 13 + Task 14 changes on the normal branch. Keep `data/twiggy_genie_v1/`, `eval-reports/`, screenshots and `.env.local` out of Git.
+1. Verify the intended release revision includes Tasks 13–15. Keep `data/twiggy_genie_v1/`, `eval-reports/`, screenshots and `.env.local` out of Git.
 2. Confirm migrations 1–5 have been applied to the hosted project in order and the official catalogue has been imported and verified (do not rerun migrations or import unnecessarily).
 3. Set the Vercel environment variables from the table above, including `TWIGGY_MCP_URL=https://<deployed-origin>/mcp`. Run `npm run env:check -- --mode production`.
 4. Configure Supabase Auth redirect URLs for the deployed origin and verify email confirmation delivery.
@@ -79,6 +79,12 @@ Run `npm run env:check -- --mode production` with the real shell environment bef
 | Independent MCP client not tested on hosted URL | Local SDK/loopback tests pass, but hosted HTTPS/Inspector compatibility is unconfirmed | Codex |
 | Real microphone / live transcription and device speech voices not tested | Voice is optional but claimed in UI; only mocks are verified | Codex on a real device with approval |
 | `TWIGGY_MCP_URL` missing in local production mode check | Chat tool calls need the deployed MCP URL | Set in Vercel |
-| Task 13 + Task 14 uncommitted | Deployment must use a reviewed commit | Codex |
+| Confirm release revision includes Task 15 | Deployment must use a reviewed commit; Task 15 adds the chat retry/draft and Browse loading fixes | Codex |
 | Final credential rotation/review | Any credential hygiene issue must be closed before submission | Owner/Codex |
 | Real-device accessibility and 200% zoom checks not done | Local mocked browser checks cannot prove screen-reader or zoom behavior | Codex manual pass |
+
+## Task 15 follow-up (24 December 2026)
+
+- Task 15 offline checks pass (65 files / 617 tests, integration 20/20, catalogue 120/3,000 + 316 schema checks, eval validate 40/40, simulated smoke 9 fixtures, security scan 228 files, diff check clean). See `docs/TASK-15-UX-REPORT.md`.
+- Fixed: retry lost after `error` + `end`, draft lost on quota/transport/stop failures, and disabled search/filter controls during slow searches. No live/hosted/deployment check ran. The Task 16 live-test plan in `docs/TASK-15-UX-REPORT.md` section 8 needs owner approval before execution.
+- Remaining manual checks before submission: deployed Incognito journey, real screen-reader and phone keyboard checks, browser zoom menu, WebGL GPU context loss, hosted live preflight/core28, credential rotation.

@@ -60,3 +60,9 @@ Use only if they still match verified behavior at submission time. These lines d
 3. Verified locally with 609 automated tests, offline validation of all 40 official intents, 9 clearly marked simulated evaluation fixtures, a clean secret scan, mocked headless-browser checks across 11 viewports and a production build; the live 25+ evaluation and hosted checks remain pending.
 
 (If live evaluation is completed before submission, replace line 3 with the actual observed live numbers only, keeping the denominator and any violations or unknown cost visible. Do not submit these lines without checking they are still true.)
+
+## Task 15 offline verification
+
+- Local production build tested with isolated browser mocks: 23/23 journey/chat/visual steps passed with no console errors or horizontal overflow. Covered sign-in to cancellation, cart consistency, rapid/stale responses, session expiry, high-value second approval, Hinglish quota errors with preserved verified text and draft, safe retry rules, interrupted/stopped streams, dialog focus/Escape, dark/light at 320–1440 px, 200% zoom equivalent, reduced motion, WebGL and forced SVG fallback.
+- Fixed three reproducible defects: retry lost after error + stream end, draft lost on failed/stopped turns, and disabled search/filter controls during slow searches. Final checks: 65 files / 617 tests, integration 20/20, catalogue 120/3,000 + 316 schema checks, eval validate 40/40, simulated smoke 4 pass / 5 intentional fail / 1 intentional timeout, security scan 228 files clean.
+- Live evaluation and hosted browser checks remain pending approval; see `docs/TASK-15-UX-REPORT.md` section 8 for the separate Task 16 live-test plan.
