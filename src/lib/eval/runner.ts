@@ -291,6 +291,9 @@ function parseTurnEvents(events: readonly ChatEvent[], turnIndex: number): Parse
           ...(event.usage.total_tokens !== undefined ? { totalTokens: event.usage.total_tokens } : {}),
           toolCalls: event.usage.tool_calls,
           modelCalls: event.usage.model_calls,
+          ...(event.usage.fallback_model_calls !== undefined
+            ? { fallbackModelCalls: event.usage.fallback_model_calls }
+            : {}),
         };
         parsed.hasEnd = true;
         break;

@@ -248,3 +248,18 @@ describe("percentile and aggregate report", () => {
     expect(summarizeUsage([{ ...base, usage: null }]).complete).toBe(false);
   });
 });
+
+it("states when a fallback model answered part of an evaluation", () => {
+  const entry = passingCaseWithUsage(10, 5);
+  const build = (fallbackModelCalls?: number) =>
+    buildReport({
+      mode: "live",
+      generatedAt: "2026-12-25T00:00:00.000Z",
+      selection: { ...selection, caseIds: [1] },
+      stopReason: "completed",
+      cases: [{ ...entry, usage: { ...entry.usage, ...(fallbackModelCalls ? { fallbackModelCalls } : {}) } }],
+      rates: null,
+    });
+  expect(build().notes.join(" ")).not.toContain("fallback model");
+  expect(renderMarkdownSummary(build(2))).toContain("2 model call(s) were answered by the fallback model");
+});

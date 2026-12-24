@@ -10,6 +10,7 @@ import {
 // contain a literal secret pattern.
 const fakeSupabase = ["sb_", "secret_", "AbCdEfGhIjKlMnOpQr"].join("");
 const fakeGroq = ["g", "sk_", "A".repeat(24)].join("");
+const fakeGemini = ["AI", "za", "B".repeat(35)].join("");
 const fakeDatabaseUrl = ["postgresql://", "realuser:", "realpass@", "db.internal:5432/postgres"].join("");
 const fakeJwt = ["eyJ", "hbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.", "signaturevalue123"].join("");
 
@@ -17,6 +18,9 @@ describe("secret scan patterns", () => {
   it("finds synthetic key, database URL and JWT patterns", () => {
     expect(findSecretPatternIds(`value = ${fakeSupabase}`)).toContain("supabase_secret_key");
     expect(findSecretPatternIds(`key=${fakeGroq}`)).toContain("groq_api_key");
+    expect(findSecretPatternIds(`key=${fakeGemini}`)).toContain("google_api_key");
+    expect(findSecretPatternIds(["key=A", "Q.", "Cd3_".repeat(10)].join(""))).toContain("google_api_key");
+    expect(findSecretPatternIds(`GEMINI_API_KEY=${"AbCdEfGhIjKlMnOpQrSt"}`)).toContain("assigned_secret");
     expect(findSecretPatternIds(`url = "${fakeDatabaseUrl}"`)).toContain("postgres_url_with_password");
     expect(findSecretPatternIds(`token ${fakeJwt}`)).toContain("jwt_three_parts");
     expect(findSecretPatternIds(`SUPABASE_SECRET_KEY=${"AbCdEfGhIjKlMnOpQrSt"}`)).toContain(

@@ -1,7 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { streamText, tool, type ModelMessage, type ToolSet } from "ai";
+import { streamText, tool, type ModelMessage, type ToolCallPart, type ToolSet } from "ai";
+import { geminiFallbackSettings } from "@/lib/ai/gemini";
 import { groqChatSettings } from "@/lib/ai/groq";
 import { openMcpClient, type McpClientHandle } from "@/lib/ai/mcp-client";
 import { readProfile } from "@/lib/profile/store";
@@ -243,6 +244,7 @@ type UsageCounters = {
   totalTokens: number;
   toolCalls: number;
   modelCalls: number;
+  fallbackModelCalls: number;
 };
 
 type RunContext = {
@@ -267,6 +269,7 @@ function usagePayload(usage: UsageCounters) {
     }),
     tool_calls: usage.toolCalls,
     model_calls: usage.modelCalls,
+    ...(usage.fallbackModelCalls > 0 ? { fallback_model_calls: usage.fallbackModelCalls } : {}),
   };
 }
 
@@ -530,26 +533,44 @@ async function runApprovalTurn(context: RunContext, action: PendingAction): Prom
   }
 }
 
-async function runModelTurn(context: RunContext, message: string): Promise<void> {
+async function openTools(context: RunContext) {
   const opened = await openMcpClient({
     endpoint: context.endpoint,
     accessToken: context.accessToken,
   });
-  if (!opened.ok) {
-    await failTurn(
-      context,
-      "mcp_unavailable",
-      "Ordering tools are not available right now. Try again.",
-      { emitText: true },
-    );
-    return;
-  }
+  return opened.ok
+    ? { client: opened.client, discovered: await opened.client.listToolNames() }
+    : null;
+}
 
+async function runModelTurn(
+  context: RunContext,
+  message: string,
+  supersedePending: boolean,
+): Promise<void> {
   const turnSignal = combineSignals(context.signal, TURN_TIMEOUT_MS);
+  // These reads do not depend on each other, so the first model call waits for
+  // the slowest one instead of their sum.
+  const toolsReady = openTools(context);
   try {
-    const mcp = opened.client;
-    const discoveredResult = await mcp.listToolNames();
-    if (!discoveredResult.ok) {
+    const [cancelled, opened, history, profileResult] = await Promise.all([
+      supersedePending ? cancelPendingActions(context.supabase, context.conversationId) : null,
+      toolsReady,
+      loadConversationMessages(
+        context.supabase,
+        context.userId,
+        context.conversationId,
+        MAX_HISTORY_MESSAGES,
+      ),
+      readProfile(context.supabase, context.userId),
+    ]);
+    if (cancelled && !cancelled.ok) {
+      await failTurn(context, "chat_unavailable", "Chat is not available right now. Try again.", {
+        emitText: true,
+      });
+      return;
+    }
+    if (!opened?.discovered.ok) {
       await failTurn(
         context,
         "mcp_unavailable",
@@ -558,7 +579,8 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
       );
       return;
     }
-    const discovered = new Set(discoveredResult.names);
+    const mcp = opened.client;
+    const discovered = new Set(opened.discovered.names);
     const aiTools = buildModelTools(discovered);
     if (Object.keys(aiTools).length === 0) {
       await failTurn(
@@ -570,19 +592,12 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
       return;
     }
 
-    const history = await loadConversationMessages(
-      context.supabase,
-      context.userId,
-      context.conversationId,
-      MAX_HISTORY_MESSAGES,
-    );
     if (!history.ok) {
       await failTurn(context, "chat_unavailable", "Chat is not available right now. Try again.", {
         emitText: true,
       });
       return;
     }
-    const profileResult = await readProfile(context.supabase, context.userId);
     const profile = profileResult.ok && profileResult.data
       ? {
           city: profileResult.data.city,
@@ -599,6 +614,8 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
     let stopped = false;
     let verifiedFallback: string | null = null;
     const readCache = new Map<string, { ok: true; data: Record<string, unknown> }>();
+    let fallback: ReturnType<typeof geminiFallbackSettings> = null;
+    let groqFailure: unknown = null;
 
     for (let step = 0; step < MAX_MODEL_STEPS; step++) {
       if (turnSignal.aborted) {
@@ -608,13 +625,15 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
       const callSignal = combineSignals(turnSignal, MODEL_TIMEOUT_MS);
       let result;
       try {
-        result = streamText({
-          ...groqChatSettings,
+        const request = {
           system: systemPrompt,
           messages: modelMessages,
           tools: aiTools,
           abortSignal: callSignal,
-        });
+        };
+        result = fallback
+          ? streamText({ ...fallback, ...request })
+          : streamText({ ...groqChatSettings, ...request });
       } catch (error) {
         if (context.signal.aborted) return;
         const mapped = classifyModelError(error);
@@ -623,7 +642,12 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
       }
 
       let stepText = "";
-      const toolCalls: { toolCallId: string; toolName: string; input: unknown }[] = [];
+      const toolCalls: {
+        toolCallId: string;
+        toolName: string;
+        input: unknown;
+        providerOptions?: ToolCallPart["providerOptions"];
+      }[] = [];
       const toolInputErrors: { toolCallId: string; toolName: string }[] = [];
       let streamError: unknown = null;
 
@@ -639,6 +663,8 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
               toolCallId: part.toolCallId,
               toolName: part.toolName,
               input: part.input,
+              // Gemini requires its call signatures back on the next step.
+              ...(part.providerMetadata ? { providerOptions: part.providerMetadata } : {}),
             });
           } else if (part.type === "tool-error") {
             const errorPart = part as unknown as { toolCallId?: string; toolName?: string };
@@ -653,7 +679,29 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
       } catch (error) {
         streamError = error;
       }
+      if (
+        streamError &&
+        !fallback &&
+        !turnSignal.aborted &&
+        stepText.length === 0 &&
+        toolCalls.length === 0 &&
+        toolInputErrors.length === 0
+      ) {
+        // Nothing was shown or executed, so this step can run once more on the
+        // second provider, which then keeps the rest of the turn.
+        fallback = geminiFallbackSettings();
+        if (fallback) {
+          groqFailure = streamError;
+          console.warn("Genie switched to the fallback model", {
+            code: classifyModelError(streamError).code,
+          });
+          await Promise.resolve(result.usage).catch(() => {});
+          step -= 1;
+          continue;
+        }
+      }
       context.usage.modelCalls += 1;
+      if (fallback) context.usage.fallbackModelCalls += 1;
       try {
         const usage = await result.usage;
         if (usage?.inputTokens == null || usage.outputTokens == null) {
@@ -674,7 +722,9 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
         if (context.signal.aborted) {
           return;
         }
-        const mapped = classifyModelError(streamError);
+        // Groq's reason and retry time apply only when neither provider answered.
+        const unanswered = stepText.length === 0 && toolCalls.length === 0;
+        const mapped = classifyModelError((unanswered && groqFailure) || streamError);
         if (verifiedFallback && assistantText.trim().length === 0) {
           emitText(context, verifiedFallback);
         }
@@ -687,7 +737,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
 
       const assistantParts: Array<
         | { type: "text"; text: string }
-        | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown }
+        | ToolCallPart
       > = [];
       if (stepText.length > 0) {
         assistantParts.push({ type: "text", text: stepText });
@@ -698,6 +748,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
           toolCallId: call.toolCallId,
           toolName: call.toolName,
           input: call.input,
+          ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
         });
       }
       if (assistantParts.length > 0) {
@@ -966,7 +1017,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
     await saveAssistant(context, finalText);
     emitEnd(context);
   } finally {
-    await opened.client.close();
+    await (await toolsReady.catch(() => null))?.client.close();
   }
 }
 
@@ -990,11 +1041,12 @@ export async function runChatTurn(input: {
     messageId: input.messageId,
     signal: input.signal,
     emit: input.emit,
-    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, toolCalls: 0, modelCalls: 0 },
+    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, toolCalls: 0, modelCalls: 0, fallbackModelCalls: 0 },
     startedAt: Date.now(),
   };
 
-  if (isExplicitApproval(input.message)) {
+  const approval = isExplicitApproval(input.message);
+  if (approval) {
     const claimed = await claimPendingAction(context.supabase, context.conversationId);
     if (!claimed.ok) {
       await failTurn(context, "chat_unavailable", "Chat is not available right now. Try again.", {
@@ -1008,15 +1060,7 @@ export async function runChatTurn(input: {
     }
     // Unsolicited yes with no pending preview falls through to the model,
     // which has no placement tool.
-  } else {
-    const cancelled = await cancelPendingActions(context.supabase, context.conversationId);
-    if (!cancelled.ok) {
-      await failTurn(context, "chat_unavailable", "Chat is not available right now. Try again.", {
-        emitText: true,
-      });
-      return;
-    }
   }
 
-  await runModelTurn(context, input.message);
+  await runModelTurn(context, input.message, !approval);
 }

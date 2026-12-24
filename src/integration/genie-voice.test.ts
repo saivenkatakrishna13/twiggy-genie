@@ -132,6 +132,29 @@ describe("integration: Genie chat, streaming reliability and voice", () => {
     expect(pending!.status).toBe("consumed");
   });
 
+  it("17b. loads tools, history and profile at the same time before the first model call", async () => {
+    const h = await createIntegrationHarness([{ kind: "text", text: "Hello" }]);
+    const inner = globalThis.fetch;
+    const spans = new Map<string, { start: number; end: number }>();
+    let clock = 0;
+    vi.stubGlobal("fetch", (async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      const name = url.pathname.split("/").at(-1) ?? "";
+      const start = ++clock;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      const response = await inner(input, init);
+      if (!spans.has(name)) spans.set(name, { start, end: ++clock });
+      return response;
+    }) as typeof fetch);
+    const chat = await runChat(h, { message: "Hi", message_id: nextMessageId("parallel") });
+    expect(eventsOfType(chat.events, "error")).toEqual([]);
+    const cancel = spans.get("cancel_chat_pending_actions")!;
+    expect(spans.get("chat_messages")!.start).toBeLessThan(cancel.end);
+    expect(spans.get("profiles")!.start).toBeLessThan(cancel.end);
+    // The new user message must be stored before history is read.
+    expect(spans.get("begin_chat_turn")!.end).toBeLessThan(spans.get("chat_messages")!.start);
+  });
+
   it("18. aborted streaming never saves a reply or performs mutating calls", async () => {
     const h = await createIntegrationHarness();
     let release = () => {};

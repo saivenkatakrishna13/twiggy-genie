@@ -110,7 +110,7 @@ function validateSecretKey(value: string): string | null {
   return null;
 }
 
-function validateGroqKey(value: string): string | null {
+function validateProviderKey(value: string): string | null {
   if (value !== value.trim()) return "key has leading or trailing whitespace";
   if (value.length < 8) return "key is too short";
   if (/^(your|example|placeholder|changeme)/i.test(value)) return "key looks like a placeholder";
@@ -199,7 +199,13 @@ const RULES: Rule[] = [
     name: "GROQ_API_KEY",
     serverOnly: true,
     requiredFor: ["chat", "voice", "production"],
-    validate: validateGroqKey,
+    validate: validateProviderKey,
+  },
+  {
+    name: "GEMINI_API_KEY",
+    serverOnly: true,
+    requiredFor: [],
+    validate: validateProviderKey,
   },
   {
     name: "GROQ_SERVICE_TIER",

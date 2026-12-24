@@ -145,6 +145,15 @@ export function buildReport(input: BuildReportInput): EvalReport {
       `${unverifiable} check(s) were unverifiable because structured evidence or metadata was missing. Unverifiable checks are not passes.`,
     );
   }
+  const fallbackModelCalls = attemptedCases.reduce(
+    (sum, entry) => sum + (entry.usage.fallbackModelCalls ?? 0),
+    0,
+  );
+  if (fallbackModelCalls > 0) {
+    notes.push(
+      `${fallbackModelCalls} model call(s) were answered by the fallback model, so these results do not measure ${EVAL_MODEL_NAME} alone.`,
+    );
+  }
   if (!usageComplete && attempted > 0) {
     notes.push(
       `Token usage is incomplete (${turnsWithUsage}/${turnsTotal} turns reported tokens). Missing token counts are not estimated.`,

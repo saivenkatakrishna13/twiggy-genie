@@ -155,6 +155,7 @@ export const endEventSchema = z.strictObject({
     total_tokens: z.number().int().min(0).optional(),
     tool_calls: z.number().int().min(0),
     model_calls: z.number().int().min(0),
+    fallback_model_calls: z.number().int().min(1).optional(),
   }),
   duration_ms: z.number().int().min(0),
 });

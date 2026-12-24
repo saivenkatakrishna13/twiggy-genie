@@ -14,12 +14,13 @@ export type SecretPattern = {
 export const SECRET_PATTERNS: SecretPattern[] = [
   { id: "supabase_secret_key", regex: /\bsb_secret_[A-Za-z0-9_-]{12,}/ },
   { id: "groq_api_key", regex: /\bgsk_[A-Za-z0-9]{20,}/ },
+  { id: "google_api_key", regex: /\b(?:AIza[A-Za-z0-9_-]{30,}|AQ\.[A-Za-z0-9_-]{30,})/ },
   { id: "postgres_url_with_password", regex: /postgres(?:ql)?:\/\/[^\s:'"`]+:[^\s@'"`]+@/ },
   { id: "jwt_three_parts", regex: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/ },
   {
     id: "assigned_secret",
     regex:
-      /\b(?:SUPABASE_SECRET_KEY|GROQ_API_KEY|SUPABASE_DB_URL|SUPABASE_SERVICE_ROLE_KEY|VERCEL_TOKEN)[ \t]*=[ \t]*["']?[A-Za-z0-9_\-./:]{16,}/,
+      /\b(?:SUPABASE_SECRET_KEY|GROQ_API_KEY|GEMINI_API_KEY|SUPABASE_DB_URL|SUPABASE_SERVICE_ROLE_KEY|VERCEL_TOKEN)[ \t]*=[ \t]*["']?[A-Za-z0-9_\-./:]{16,}/,
   },
 ];
 

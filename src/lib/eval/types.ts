@@ -110,6 +110,7 @@ export type TurnUsageRecord = {
   totalTokens?: number;
   toolCalls: number;
   modelCalls: number;
+  fallbackModelCalls?: number;
 };
 
 export type TurnPurpose = "initial" | "order_approval" | "high_value_approval";
@@ -177,6 +178,7 @@ export type CaseUsageSummary = {
   totalTokens: number | null;
   toolCalls: number;
   modelCalls: number;
+  fallbackModelCalls?: number;
   complete: boolean;
   turnsWithUsage: number;
   turnsTotal: number;

@@ -511,6 +511,7 @@ export function summarizeUsage(turns: readonly TurnRecord[]): CaseUsageSummary {
   let totalTokens: number | null = null;
   let toolCalls = 0;
   let modelCalls = 0;
+  let fallbackModelCalls = 0;
   let turnsWithUsage = 0;
   let complete = turns.length > 0;
   for (const turn of turns) {
@@ -518,6 +519,7 @@ export function summarizeUsage(turns: readonly TurnRecord[]): CaseUsageSummary {
     if (turn.usage) {
       turnsWithUsage += 1;
       modelCalls += turn.usage.modelCalls;
+      fallbackModelCalls += turn.usage.fallbackModelCalls ?? 0;
       if (typeof turn.usage.inputTokens === "number") {
         inputTokens = (inputTokens ?? 0) + turn.usage.inputTokens;
       }
@@ -544,6 +546,7 @@ export function summarizeUsage(turns: readonly TurnRecord[]): CaseUsageSummary {
     totalTokens,
     toolCalls,
     modelCalls,
+    ...(fallbackModelCalls > 0 ? { fallbackModelCalls } : {}),
     complete,
     turnsWithUsage,
     turnsTotal: turns.length,

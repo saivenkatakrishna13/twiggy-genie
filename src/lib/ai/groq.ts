@@ -1,12 +1,15 @@
 import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createGroq, type GroqProviderSettings } from "@ai-sdk/groq";
+import { hasGeminiFallback } from "./gemini";
 
 const MAX_RETRIES = 2;
 // Groq's 8k TPM tier asked for 17-26 s during the Task 16 live run. This stays
 // below the 40 s model-call timeout, retries at most twice, and still refuses
 // long Retry-After values such as 60 s.
 const MAX_TOTAL_WAIT_MS = 30000;
+// A second provider answers sooner than a long wait for Groq capacity.
+const MAX_WAIT_WITH_FALLBACK_MS = 1500;
 
 function retryDelayMs(response: Response, attempt: number) {
   const value = response.headers.get("retry-after")?.trim();
@@ -23,7 +26,7 @@ function retryDelayMs(response: Response, attempt: number) {
 const fetchWithCapacityRetry: NonNullable<GroqProviderSettings["fetch"]> = async (
   url, init,
 ) => {
-  let remaining = MAX_TOTAL_WAIT_MS;
+  let remaining = hasGeminiFallback() ? MAX_WAIT_WITH_FALLBACK_MS : MAX_TOTAL_WAIT_MS;
   let reportedLimit = false;
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, init);

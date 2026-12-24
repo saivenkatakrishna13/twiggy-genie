@@ -7,6 +7,7 @@ const VALID_ENV: Record<string, string> = {
   SUPABASE_SECRET_KEY: "sb_secret_example_key_123456",
   SUPABASE_DB_URL: "postgresql://user:pass@db.example.test:5432/postgres",
   GROQ_API_KEY: "gsk_example_synthetic_key_1234",
+  GEMINI_API_KEY: "synthetic-gemini-key",
   GROQ_SERVICE_TIER: "auto",
   TWIGGY_MCP_URL: "https://twiggy.example.test/mcp",
   MCP_TRUSTED_ORIGINS: "https://twiggy.example.test, https://app.example.test",
@@ -38,6 +39,17 @@ describe("environment validation", () => {
         expect(variable.status, `${mode}:${variable.name}`).toBe("ok");
       }
     }
+  });
+
+  it("keeps the Gemini fallback key optional but rejects a placeholder", () => {
+    const status = (value?: string) =>
+      checkEnv({ ...VALID_ENV, GEMINI_API_KEY: value }, "chat");
+    const find = (result: ReturnType<typeof checkEnv>) =>
+      result.variables.find((item) => item.name === "GEMINI_API_KEY");
+    expect(status().ok).toBe(true);
+    expect(find(status())).toMatchObject({ serverOnly: true, status: "missing", requiredFor: [] });
+    expect(find(status("synthetic-gemini-key"))?.status).toBe("ok");
+    expect(find(status("your-gemini-key"))?.issue).toContain("placeholder");
   });
 
   it("reports missing variables by name for each feature without values", () => {
