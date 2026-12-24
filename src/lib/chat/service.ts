@@ -5,6 +5,7 @@ import { groqChatSettings } from "@/lib/ai/groq";
 import { openMcpClient, type McpClientHandle } from "@/lib/ai/mcp-client";
 import { readProfile } from "@/lib/profile/store";
 import { buildSystemPrompt } from "./prompt";
+import { stripNullValues, toModelToolInputSchema } from "./tool-schema";
 import {
   READ_ONLY_MODEL_TOOLS,
   buildModelHistory,
@@ -49,7 +50,7 @@ import {
 // to the model or stream is sanitized and bounded.
 
 const MAX_MODEL_STEPS = 6;
-const MODEL_TIMEOUT_MS = 25_000;
+const MODEL_TIMEOUT_MS = 40_000;
 const TURN_TIMEOUT_MS = 60_000;
 const TOOL_TIMEOUT_MS = 15_000;
 const MAX_TOOL_RESULT_CHARS = 8000;
@@ -229,6 +230,7 @@ function toOrderStatus(order: unknown): OrderStatusEventData | null {
 }
 
 type UsageCounters = {
+  incomplete?: boolean;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -251,9 +253,11 @@ type RunContext = {
 
 function usagePayload(usage: UsageCounters) {
   return {
-    input_tokens: usage.inputTokens,
-    output_tokens: usage.outputTokens,
-    total_tokens: usage.totalTokens,
+    ...(usage.incomplete ? {} : {
+      input_tokens: usage.inputTokens,
+      output_tokens: usage.outputTokens,
+      total_tokens: usage.totalTokens,
+    }),
     tool_calls: usage.toolCalls,
     model_calls: usage.modelCalls,
   };
@@ -398,7 +402,7 @@ function buildModelTools(discovered: Set<string>): ToolSet {
     const definition = MODEL_TOOL_DEFINITIONS[name];
     tools[name] = tool({
       description: definition.description,
-      inputSchema: definition.schema as never,
+      inputSchema: toModelToolInputSchema(definition.schema) as never,
     });
   }
   return tools as ToolSet;
@@ -645,13 +649,16 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
       context.usage.modelCalls += 1;
       try {
         const usage = await result.usage;
-        if (usage) {
-          context.usage.inputTokens += usage.inputTokens ?? 0;
-          context.usage.outputTokens += usage.outputTokens ?? 0;
-          context.usage.totalTokens += usage.totalTokens ?? 0;
+        if (usage?.inputTokens == null || usage.outputTokens == null) {
+          context.usage.incomplete = true;
+        } else {
+          context.usage.inputTokens += usage.inputTokens;
+          context.usage.outputTokens += usage.outputTokens;
+          context.usage.totalTokens += usage.totalTokens ?? (usage.inputTokens + usage.outputTokens);
         }
       } catch {
-        // Usage is best effort and never blocks the turn.
+        // Never report a partial sum as the cost of the entire turn.
+        context.usage.incomplete = true;
       }
       if (stepText.trim().length > 0) {
         assistantText = assistantText ? `${assistantText}\n${stepText.trim()}` : stepText.trim();
@@ -730,7 +737,7 @@ async function runModelTurn(context: RunContext, message: string): Promise<void>
           continue;
         }
         context.emit({ type: "tool_start", tool: call.toolName });
-        const parsedArgs = definition.schema.safeParse(call.input);
+        const parsedArgs = definition.schema.safeParse(stripNullValues(call.input));
         if (!parsedArgs.success) {
           context.emit({ type: "tool_finish", tool: call.toolName, ok: false });
           resultParts.push({

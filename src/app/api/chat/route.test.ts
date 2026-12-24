@@ -324,7 +324,11 @@ function cookieClientFor(harness: Harness, userId: string, email: string, token:
 describe("POST /api/chat", () => {
   it("streams tool progress, uses only non-placement MCP tools and sanitizes results", async () => {
     const harness = await createHarness([
-      { kind: "tool", calls: [{ id: "call-search", name: "search_restaurants", args: {} }] },
+      {
+        kind: "tool",
+        calls: [{ id: "call-search", name: "search_restaurants", args: {} }],
+        usage: { prompt_tokens: 12, completion_tokens: 4 },
+      },
       { kind: "text", text: "I found safe vegetarian options at Spice Route.", usage: { prompt_tokens: 20, completion_tokens: 8 } },
     ]);
 
@@ -351,7 +355,7 @@ describe("POST /api/chat", () => {
     const end = eventsOfType(events, "end")[0];
     expect(end?.usage.tool_calls).toBe(1);
     expect(end?.usage.model_calls).toBe(2);
-    expect(end?.usage.total_tokens).toBeGreaterThan(0);
+    expect(end?.usage.total_tokens).toBe(44);
     expect(end?.duration_ms).toBeGreaterThanOrEqual(0);
     expect(raw).not.toContain("confirmation_id");
     expect(raw).not.toMatch(/[A-Za-z0-9_-]{43}/);
@@ -1291,7 +1295,7 @@ describe("POST /api/chat", () => {
           { id: "call-b", name: "search_restaurants", args: {} },
         ],
       },
-      { kind: "text", text: "Done checking." },
+      { kind: "text", text: "Done checking.", usage: { prompt_tokens: 20, completion_tokens: 8 } },
     ]);
     const { events } = await runChat(harness, { message: "Find dinner", message_id: nextId("dedupe") });
     expect(eventsOfType(events, "error")).toEqual([]);
@@ -1300,6 +1304,7 @@ describe("POST /api/chat", () => {
     const end = eventsOfType(events, "end")[0];
     expect(end?.usage.tool_calls).toBe(1);
     expect(end?.usage.model_calls).toBe(2);
+    expect(end?.usage).not.toHaveProperty("total_tokens");
   });
 
   it("bounds stored history sent to the model", async () => {

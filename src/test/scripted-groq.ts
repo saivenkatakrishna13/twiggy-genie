@@ -6,6 +6,7 @@ export type GroqScriptStep =
   | { kind: "text"; text: string; usage?: { prompt_tokens: number; completion_tokens: number } }
   | {
       kind: "tool";
+      usage?: { prompt_tokens: number; completion_tokens: number };
       calls: { id: string; name: string; args: unknown }[];
       text?: string;
     }
@@ -19,7 +20,7 @@ function sse(events: unknown[]): Response {
   return new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-function usageOf(step: Extract<GroqScriptStep, { kind: "text" }>) {
+function usageOf(step: Extract<GroqScriptStep, { kind: "text" | "tool" }>) {
   if (!step.usage) return undefined;
   return {
     prompt_tokens: step.usage.prompt_tokens,
@@ -83,7 +84,10 @@ export function createGroqScript(initialSteps: GroqScriptStep[] = []) {
     };
     return sse([
       { choices: [{ index: 0, delta: toolDelta, finish_reason: null }] },
-      { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+      {
+        choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+        ...(step.usage ? { x_groq: { usage: usageOf(step) } } : {}),
+      },
     ]);
   };
 
