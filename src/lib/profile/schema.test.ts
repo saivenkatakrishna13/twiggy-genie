@@ -35,6 +35,15 @@ describe("profilePatchSchema", () => {
     expect(profilePatchSchema.safeParse({ diet: "vegan" }).success).toBe(false);
   });
 
+  it("stores common allergy words under the catalogue label they belong to", () => {
+    expect(
+      profilePatchSchema.parse({ allergens: ["Wheat", "prawns", "Shrimp", "cashews", "lactose"] }),
+    ).toEqual({ allergens: ["dairy", "gluten", "shellfish", "tree_nut"] });
+    expect(profilePatchSchema.parse({ allergens: ["nuts", "mustard"] })).toEqual({
+      allergens: ["mustard", "nuts"],
+    });
+  });
+
   it("accepts an empty allergen list to clear it", () => {
     expect(profilePatchSchema.parse({ allergens: [] })).toEqual({ allergens: [] });
   });

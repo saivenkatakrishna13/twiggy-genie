@@ -17,6 +17,39 @@ export function normalizeAllergenList(items: readonly string[]): string[] {
   return [...unique].sort();
 }
 
+// Everyday words for catalogue labels. Without this, an allergy to "wheat" or
+// "prawns" would be stored but would never match a dish.
+const CATALOGUE_LABEL_BY_WORD: Record<string, string> = {
+  wheat: "gluten",
+  maida: "gluten",
+  lactose: "dairy",
+  prawn: "shellfish",
+  prawns: "shellfish",
+  shrimp: "shellfish",
+  shrimps: "shellfish",
+  crab: "shellfish",
+  lobster: "shellfish",
+  almond: "tree_nut",
+  almonds: "tree_nut",
+  cashew: "tree_nut",
+  cashews: "tree_nut",
+  hazelnut: "tree_nut",
+  hazelnuts: "tree_nut",
+  pistachio: "tree_nut",
+  pistachios: "tree_nut",
+  walnut: "tree_nut",
+  walnuts: "tree_nut",
+};
+
+function toCatalogueLabels(items: readonly string[]): string[] {
+  return normalizeAllergenList(
+    items.map((item) => {
+      const word = item.trim().toLowerCase();
+      return Object.hasOwn(CATALOGUE_LABEL_BY_WORD, word) ? CATALOGUE_LABEL_BY_WORD[word] : word;
+    }),
+  );
+}
+
 export const allergensSchema = z
   .array(
     z
@@ -26,7 +59,7 @@ export const allergensSchema = z
       .max(MAX_ALLERGEN_LENGTH, `Allergen must have at most ${MAX_ALLERGEN_LENGTH} characters.`),
   )
   .max(MAX_ALLERGENS, `Use at most ${MAX_ALLERGENS} allergens.`)
-  .transform(normalizeAllergenList);
+  .transform(toCatalogueLabels);
 
 export const citySchema = z
   .string()

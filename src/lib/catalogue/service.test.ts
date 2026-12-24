@@ -223,6 +223,27 @@ describe("searchRestaurants filters and derivation", () => {
     },
   );
 
+  it("matches a food word to dishes, not to restaurants that only have it in their name", async () => {
+    const fake = setupCatalogueFake({ profile: { diet: "nonveg" } });
+    const base = SYNTHETIC_RESTAURANTS[0];
+    fake.fake.addRestaurant({ ...base, id: "R301", name: "Biryani Express", cuisine: "Desserts" });
+    fake.fake.addRestaurant({ ...base, id: "R302", name: "Green Point", cuisine: "Biryani" });
+    const dish = fake.fake.state.dishes.get("D2001")!;
+    fake.fake.addDish({ ...dish, id: "D3901", restaurant_id: "R301", name: "Gulab Jamun" });
+    fake.fake.addDish({ ...dish, id: "D3902", restaurant_id: "R302", name: "Paneer Biryani" });
+    const ids = async (q: string) => {
+      const found = await search(fake, `q=${encodeURIComponent(q)}`);
+      return found.ok && found.data.results.map((item) => item.id);
+    };
+    expect(await ids("biryani")).toEqual(["R302"]);
+    expect(await ids("Paneer Biryanis")).toEqual(["R302"]);
+    expect(await ids("Biryani Express")).toEqual(["R301"]);
+    fake.fake.state.dishes.delete("D3902");
+    expect(await ids("biryani")).toEqual([]);
+    const menu = await getRestaurantMenu(fake.client, fake.userId, "R301", menuQuery("q=biryani"));
+    expect(menu.ok && menu.data.dishes).toEqual([]);
+  });
+
   it("applies all dish filters to the same dish and excludes restaurants with no eligible dish", async () => {
     const fake = setupCatalogueFake({ profile: { diet: "veg", allergens: [] } });
     const separatelyPrice = await search(fake, "maxPriceInr=120");

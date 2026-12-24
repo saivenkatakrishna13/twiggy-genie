@@ -117,6 +117,19 @@ function isDessertQuery(q: string | undefined): boolean {
   return q !== undefined && DESSERT_QUERY.test(q);
 }
 
+// Many restaurants are named after food they do not sell, such as a dessert
+// shop called "Biryani Express". These words alone always mean a dish.
+const FOOD_WORDS_IN_RESTAURANT_NAMES = new Set(["biryani", "chaat", "dosa", "masala"]);
+
+function matchesRestaurantName(name: string, q: string | undefined): boolean {
+  return q !== undefined && !FOOD_WORDS_IN_RESTAURANT_NAMES.has(q) && matchesText(name, q);
+}
+
+// Dropping a plural "s" only widens a substring match: "biryanis" finds "Biryani".
+function normalizeSearchText(text: string): string {
+  return normalizeText(text).replace(/([a-z]{3})s$/, "$1");
+}
+
 type EvaluationContext = {
   profileDiet: "veg" | "jain" | "eggetarian" | "nonveg";
   profileAllergens: readonly string[];
@@ -283,7 +296,7 @@ export async function searchRestaurants(
     return { ok: true, data: searchResponseSchema.parse(empty) };
   }
 
-  const q = query.q ? normalizeText(query.q) : undefined;
+  const q = query.q ? normalizeSearchText(query.q) : undefined;
   const cuisine = query.cuisine ? normalizeText(query.cuisine) : undefined;
   const minRating = query.minRating;
 
@@ -323,7 +336,7 @@ export async function searchRestaurants(
   for (const restaurant of candidates) {
     const rawDistance = haversineKm(restaurant, destination);
     const travelMinutes = travelMinutesForDistance(rawDistance);
-    const restaurantNameMatches = q !== undefined && matchesText(restaurant.name, q);
+    const restaurantNameMatches = matchesRestaurantName(restaurant.name, q);
     const context: EvaluationContext = {
       profileDiet: profile.diet,
       profileAllergens: profile.allergens,
@@ -448,8 +461,8 @@ export async function getRestaurantMenu(
   const budget = computeBudget(query.maxPriceInr, profile.defaultBudgetInr);
   const rawDistance = haversineKm(restaurant, destination);
   const travelMinutes = travelMinutesForDistance(rawDistance);
-  const q = query.q ? normalizeText(query.q) : undefined;
-  const restaurantNameMatches = q !== undefined && matchesText(restaurant.name, q);
+  const q = query.q ? normalizeSearchText(query.q) : undefined;
+  const restaurantNameMatches = matchesRestaurantName(restaurant.name, q);
   const context: EvaluationContext = {
     profileDiet: profile.diet,
     profileAllergens: profile.allergens,
