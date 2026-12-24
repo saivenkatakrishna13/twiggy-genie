@@ -338,6 +338,39 @@ describe("ChatMessageCard", () => {
     expect(markup).not.toContain("confirmationId");
   });
 
+  it("calls the cart updated only after a cart change succeeded", () => {
+    const render = (tool: string, status: "done" | "failed") =>
+      renderToStaticMarkup(
+        <ChatMessageCard
+          message={{
+            ...assistantMessage,
+            tools: [{ tool, status }],
+            cart: {
+              version: 1,
+              restaurant: { id: "R001", name: "Dosa Corner" },
+              items: [{ dish_id: "D0001", name: "Masala Dosa", quantity: 1, unit_price_inr: 180, line_total_inr: 180 }],
+              total_units: 1,
+              total_inr: 180,
+              currency: "INR",
+              all_items_safe: true,
+              warnings: [],
+            },
+          }}
+          pendingApprovalActive={false}
+          approvalDisabled
+          canRetry={false}
+          onApprove={noop}
+          onDecline={noop}
+          onRetry={noop}
+        />,
+      );
+    expect(render("add_to_cart", "done")).toContain("Cart updated");
+    for (const markup of [render("view_cart", "done"), render("add_to_cart", "failed")]) {
+      expect(markup).not.toContain("Cart updated");
+      expect(markup).toContain("Your cart");
+    }
+  });
+
   it("offers read aloud only for completed replies and shows the active state", () => {
     const base = { ...assistantMessage, preview: null, approval: null, orders: [], tools: [] };
     const withControl = renderToStaticMarkup(

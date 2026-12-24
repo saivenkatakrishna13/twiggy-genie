@@ -107,6 +107,16 @@ function matchesText(haystack: string, needleNormalized: string): boolean {
   return normalizeText(haystack).includes(needleNormalized);
 }
 
+// No dish is named "sweets" or "dessert", so these words select the catalogue's
+// dessert restaurants. They never match a name such as "Sweet Corner".
+const DESSERT_CUISINE = "desserts";
+const DESSERT_QUERY =
+  /^(?:(?:some|something|a|any) )?(?:sweets?|desserts?|mithai|meetha)(?: (?:dish|dishes|item|items))?$/;
+
+function isDessertQuery(q: string | undefined): boolean {
+  return q !== undefined && DESSERT_QUERY.test(q);
+}
+
 type EvaluationContext = {
   profileDiet: "veg" | "jain" | "eggetarian" | "nonveg";
   profileAllergens: readonly string[];
@@ -140,7 +150,9 @@ function isEligibleDish(
   if (context.vegetarianOnly && dish.veg_type !== "veg") {
     return false;
   }
-  if (
+  if (isDessertQuery(context.q)) {
+    if (normalizeText(restaurant.cuisine) !== DESSERT_CUISINE) return false;
+  } else if (
     context.q !== undefined &&
     !context.restaurantNameMatches &&
     !matchesText(dish.name, context.q)

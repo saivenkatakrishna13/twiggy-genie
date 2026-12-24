@@ -203,6 +203,26 @@ describe("searchRestaurants filters and derivation", () => {
     expect(restaurantQuery.ok && restaurantQuery.data.results[0].matchingDishCount).toBe(3);
   });
 
+  it.each(["sweets", "Sweet", "dessert", "Desserts", "mithai", "something sweet"])(
+    "finds dessert dishes for %s instead of restaurants with sweet in the name",
+    async (word) => {
+      const fake = setupCatalogueFake({ profile: { diet: "nonveg" } });
+      const base = SYNTHETIC_RESTAURANTS[0];
+      fake.fake.addRestaurant({ ...base, id: "R201", name: "Spice Kitchen", cuisine: "Desserts" });
+      fake.fake.addRestaurant({ ...base, id: "R202", name: "Sweet Corner", cuisine: "South Indian" });
+      const dish = fake.fake.state.dishes.get("D2001")!;
+      fake.fake.addDish({ ...dish, id: "D2901", restaurant_id: "R201", name: "Gulab Jamun" });
+      fake.fake.addDish({ ...dish, id: "D2902", restaurant_id: "R202", name: "Plain Dosa" });
+      const found = await search(fake, `q=${encodeURIComponent(word)}`);
+      expect(found.ok && found.data.results.map((item) => item.id)).toEqual(["R201"]);
+      expect(found.ok && found.data.results[0].sampleDishes.map((item) => item.name)).toEqual(["Gulab Jamun"]);
+      const menu = await getRestaurantMenu(fake.client, fake.userId, "R202", menuQuery(`q=${encodeURIComponent(word)}`));
+      expect(menu.ok && menu.data.dishes).toEqual([]);
+      const named = await search(fake, "q=Sweet%20Corner");
+      expect(named.ok && named.data.results.map((item) => item.id)).toEqual(["R202"]);
+    },
+  );
+
   it("applies all dish filters to the same dish and excludes restaurants with no eligible dish", async () => {
     const fake = setupCatalogueFake({ profile: { diet: "veg", allergens: [] } });
     const separatelyPrice = await search(fake, "maxPriceInr=120");

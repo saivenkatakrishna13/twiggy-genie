@@ -176,7 +176,9 @@ export function ChatMessageCard({
           <div className="rounded-2xl border border-line bg-surface p-3.5 text-sm shadow-card">
             <div className="flex items-baseline justify-between gap-2">
               <p className="text-xs font-bold uppercase tracking-[0.12em] text-success">
-                Cart updated
+                {message.tools.some((trace) => trace.tool === "add_to_cart" && trace.status === "done")
+                  ? "Cart updated"
+                  : "Your cart"}
               </p>
               {message.cart.restaurant ? (
                 <p className="min-w-0 truncate text-xs text-secondary">
