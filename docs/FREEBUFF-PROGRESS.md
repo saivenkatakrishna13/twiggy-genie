@@ -4,7 +4,7 @@ Use this file for handoffs across sessions. Read docs/FREEBUFF-QUEUE.md first. K
 
 ## Resume here
 
-Tasks 01–12 completed. Codex applied all five hosted migrations (315 schema checks, 0 problems) and imported/verified the official catalogue. Task 12 verified hosted eval tokens, catalogue across six cities, live MCP (standard and high-value) and the signed-out landing page at six viewports. Pending: browser cookie sign-in/email confirmation, live voice, live Groq chat retest (8k TPM limit hit) and live core28 evaluation. See `docs/TASK-12-INTEGRATION-REPORT.md` and `docs/LIVE-TEST-MATRIX.md`.
+Tasks 01–14 completed locally. Codex applied all five hosted migrations (315 schema checks, 0 problems) and imported/verified the official catalogue. Task 12 verified hosted eval tokens, catalogue across six cities, live MCP (standard and high-value) and the signed-out landing page at six viewports. Task 13 fixed the duplicate chat error and retry replay, reduced model input, added provider error classes and retry wait, verified search fallback, and hardened evaluation pacing, atomic checkpoints and strict resume. Pending: explicit live approval and preflight, browser cookie sign-in/email confirmation, live voice, live Groq retest (8k TPM limit) and live core28 evaluation. See `docs/TASK-13-EVALUATION-REPORT.md`, `docs/TASK-12-INTEGRATION-REPORT.md` and `docs/LIVE-TEST-MATRIX.md`.
 
 | Task | Status | Last check | Next action |
 | --- | --- | --- | --- |
@@ -18,6 +18,8 @@ Tasks 01–12 completed. Codex applied all five hosted migrations (315 schema ch
 | 10 Redesign, 3D, voice | LOCAL PASS (local only) | npm run check (56 files / 540 tests); Chrome screenshots with isolated mocks; eval:validate 40/40; eval:smoke 9 simulated; secret scan 199 files clean; git diff --check clean | Hosted and real-device checks |
 | 11 Hosted readiness | HOSTED SETUP DONE (Codex); local checks pass | Migrations 1–5 applied; schema 315 checks 0 problems; catalogue imported + verified | Task 12 live checks |
 | 12 Live integration and hardening | PARTIAL (hosted/MCP pass; live Groq rate-limited; cookie browser auth blocked) | `npm run check` (61 files / 578 tests); integration 20/20; live MCP 25/25 + high-value 9/9; 12 live chat turns | Codex: retest live chat, cookie browser/voice, core28 eval, deploy |
+| 13 Genie reliability and evaluation readiness | LOCAL PASS (live work awaits explicit approval) | `npm run check` (64 files / 607 tests); integration 20/20; eval:validate 40/40; eval:smoke 9 simulated (4 pass/5 fail/1 timeout); context:measure; resume compatibility; secret scan clean; diff check clean | Codex: review/commit, approve and run preflight + core28 live, browser/voice/MCP checks, deploy |
+| 14 End-to-end QA | OFFLINE PASS | 613 tests after review, 20 integration checks, mocked browser checks | Live checks pending approval |
 
 ## Per-task handoff
 
@@ -135,3 +137,31 @@ Status: PARTIAL — hosted Supabase and MCP verified live; live Groq rate-limite
 - Checks: `npm run check` (61 files / 578 tests, build OK); `test:integration` 20/20; `catalogue:validate`; `catalogue:verify` (316 schema checks); `catalogue:import -- --dry-run`; `eval:validate` 40/40; `eval:smoke` 9 simulated (4 pass / 5 intentional fail / 1 timeout); `security:scan` 212 files no matches; `git diff --check` clean.
 - Docs: created `docs/TASK-12-INTEGRATION-REPORT.md`, `docs/LIVE-TEST-MATRIX.md`; updated README, ARCHITECTURE, HOSTED-INTEGRATION, RELEASE-CHECKLIST.
 - Codex review passed 583 tests, the build and 20 integration tests. One subsequent live search returned five verified dishes. Broader reliability remains unverified. See docs/FREEBUFF-13.md for evaluation preparation and outstanding live checks.
+
+## Task 13 | Genie reliability, intelligence and evaluation readiness
+
+Status: LOCAL PASS. Live testing not run (requires explicit approval). No commit, push, deploy, hosted change, `.env.local` edit or provider call.
+
+- Root causes fixed: duplicate error notice (server emitted error as text and saved it as a reply), retry replaying the stored error, unbounded raw tool payloads and history, no follow-up eval pacing, no mid-run checkpoints, weak resume checks, follow-up rate limits dropping evidence.
+- Files by feature:
+  - Chat context/performance: `src/lib/chat/model-context.ts`, `src/lib/chat/model-context.test.ts`, `src/lib/chat/prompt.ts`, `src/lib/chat/service.ts`, `src/lib/chat/events.ts`.
+  - Error UX/retry: `src/lib/web/chat-state.ts`, `src/lib/web/chat-state.test.ts`, `src/components/ChatPanel.tsx`, `src/app/api/chat/route.test.ts`, `src/integration/genie-voice.test.ts`.
+  - Evaluation: `src/lib/eval/{checkpoint.ts,checkpoint.test.ts,runner.ts,runner-pacing.test.ts,cli-args.ts,cli-args.test.ts,report.ts,report.test.ts,types.ts}`, `scripts/eval.ts`, `scripts/chat-context-measure.ts`, `package.json` (`context:measure`).
+  - Docs: created `docs/TASK-13-EVALUATION-REPORT.md`; updated `README.md`, `ARCHITECTURE.md`, `docs/LIVE-TEST-MATRIX.md`, `docs/RELEASE-CHECKLIST.md`, `docs/WALKTHROUGH.md`, this file.
+- Measurements (offline estimates, `npm run context:measure`): prompt 2356→2095 chars; search 2914→2148; menu 2109→1588; preview 915→647; 24-message history 28982→5408; listed total 37276→11886 chars (est. 9319→2972 tokens, -68.1%). No post-change live token measurement yet.
+- Checks: `npm run check` (64 files / 607 tests, build OK); `test:integration` 20/20; `catalogue:validate`; `catalogue:verify` (316 schema checks); `eval:validate` 40/40; `eval:smoke` fresh `eval-reports/task13-smoke-1798111301` (9 simulated: 4 pass, 5 intentional fail, 1 timeout error); resume same report kept 9; incompatible selection refused; secret scan and `git diff --check` clean.
+- Risks/blockers: 8,000 TPM quota still applies; live chat quality and browser signed-in states unverified; voice, MCP Inspector and third-party client pending; signed-in browser auth blocked by missing authorized account.
+- Exact next step: Codex reviews/commits, gets explicit approval, then runs the local production server with `TWIGGY_MCP_URL=http://127.0.0.1:3000/mcp` and the preflight `npm run eval:live -- --target http://127.0.0.1:3000 --case 7,4,1 --no-approvals --pace-ms 65000 --turn-pace-ms 15000 --out eval-reports/task13-preflight`; after a clean preflight run core28 once in a fresh directory. See `docs/TASK-13-EVALUATION-REPORT.md` sections 10–11.
+
+## Task 14 | Complete end-to-end QA, bug fixes and production readiness
+
+Status: OFFLINE PASS; live evaluation and hosted/browser live checks blocked at approval gate.
+
+- Phases completed: baseline/Task 13 review; requirements audit (original competition brief unavailable; matrix from available official dataset README and task prompts); auth/profile/catalogue/cart/order/voice/MCP offline review; 35 controlled AI conversation scenarios documented; local mocked headless Chrome checks at 11 viewports light/dark; accessibility and performance review; security review; eval framework re-validation with fresh simulated output; production readiness review; documentation.
+- Files added: `src/lib/web/sequence.ts`, `src/lib/web/sequence.test.ts`, `docs/TASK-14-QA-REPORT.md`, `docs/REQUIREMENTS-COVERAGE.md`, `docs/PRODUCTION-READINESS.md`.
+- Files modified: `src/components/App.tsx` (session/refresh gates, loading resets, swap dialog focus trap/restore), `src/components/BrowsePanel.tsx` (load-more flag resets, city "Change" target size), `src/components/OrdersPanel.tsx` (list/detail/cancel sequencing), `README.md`, `ARCHITECTURE.md`, `docs/LIVE-TEST-MATRIX.md`, `docs/RELEASE-CHECKLIST.md`, `docs/WALKTHROUGH.md`, this file. Task 13 changes preserved untouched.
+- Bugs fixed: cart logout/expiry and mutation-vs-refresh races; Browse stuck load-more flags; Orders stale list/detail/cancel responses; swap-dialog missing focus trap/restore; small "Change" touch target. No backend/database/MCP/eval logic changed.
+- Verification already performed: `npm run check` 65 files / 609 tests + lint/typecheck/build pass; `npm run test:integration` 20/20; `catalogue:validate` 120/3,000; `catalogue:verify` 316 schema checks; `eval:validate` 40/40; `eval:smoke -- --out eval-reports/task14-smoke-1798113489` (9 simulated: 4 pass, 5 intentional fail, 1 timeout error); `security:scan` 228 files clean; `git diff --check` clean; local production `/api/health` 200; mocked-browser report in `/tmp/twiggy-task14-browser-report.json` (28 loads, no overflow/console errors, CLS ≤ 0.0047); screenshots in `/tmp/twiggy-task14-shots/`.
+- Unfinished/blocked: approved live preflight cases 7, 4, 1 and core28 (no live call made); hosted browser auth journey; hosted MCP Inspector/independent client; real-device voice; 200% zoom/screen-reader; final credential rotation; commit/push/deploy.
+- Known gaps not fixed: chat history is not reloaded in the UI after a full page refresh (server stores turns; no history-fetch UI/API); multilingual model quality unverified live; no mounted DOM test for the async race fixes.
+- Exact next step: Codex reviews/commits Task 13 + Task 14; owner approves the consolidated live plan in `docs/TASK-14-QA-REPORT.md` section 16; then run preflight `npm run eval:live -- --target http://127.0.0.1:3000 --case 7,4,1 --no-approvals --out eval-reports/live-task14-preflight --pace-ms 65000 --turn-pace-ms 15000`, and if clean run `npm run eval:live -- --target http://127.0.0.1:3000 --subset core28 --out eval-reports/live-task14 --pace-ms 65000 --turn-pace-ms 15000` (use `--resume` only in the same directory/selection after cooldown). Follow `docs/PRODUCTION-READINESS.md` before deploy.

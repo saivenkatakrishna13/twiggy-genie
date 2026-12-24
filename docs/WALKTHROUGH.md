@@ -20,7 +20,7 @@ Use this outline to explain the project in about 20 minutes. Reference real file
 
 ## 7–11 min | How the agent decides to act or ask
 
-- `SYSTEM_PROMPT` in `src/lib/chat/service.ts` asks for concise replies, use of tools only, one focused clarification when a referent is unclear, and no invented prices/statuses. The prompt is not the enforcement layer; server checks are.
+- `buildSystemPrompt` in `src/lib/chat/prompt.ts` (with compact model context in `src/lib/chat/model-context.ts`) asks for concise replies, use of tools only, one focused clarification when a referent is unclear, and no invented prices/statuses. The prompt is not the enforcement layer; server checks are. Tool results are projected for the model: IDs, prices, diet/allergen data, ratings, ETA, totals and pagination stay; coordinates, opening hours and confirmation handles are removed. History is capped at 12 messages / 6,000 chars and identical read-only calls reuse a request-local result.
 - Read-only searches and menus come from `src/lib/catalogue/service.ts` (filters apply to the same dish; ETA via `src/lib/catalogue/eta.ts`, 20 km/h, city-centroid fallback marked approximate).
 - Cart edits go through `apply_cart_mutation` in `20261223000000_create_cart.sql`: version, single restaurant, open state, city, diet/Jain/allergen rules mirrored in SQL, hard cap and idempotency. Chat tool calls get idempotency keys derived from `message_id` + tool call id.
 - `cancel_order` is blocked by the route service unless the order id appeared in the conversation (test: `"does not allow cancel_order for an order id not present in the conversation"`).
@@ -29,6 +29,7 @@ Use this outline to explain the project in about 20 minutes. Reference real file
 
 ## 11–14 min | One real failure observed and fixed
 
+- Task 13 error bug: a failed turn was shown twice (assistant text plus error notice) and saved as an assistant reply, so retry replayed the saved error. `failTurn` now emits one error notice, saves nothing, and retry sends a fresh message id only when no mutating tool was attempted. A successful search before a model failure shows verified options from the real tool result instead of an invented reply.
 - Task 07 cancellation bug: when a client aborted a streamed model turn, `runModelTurn` could still save a fallback/partial assistant reply after the abort. That would leave a cancelled turn in conversation history.
 - Fix: after the model stream loop, check `turnSignal.aborted` and return before saving any fallback text; also propagate the request/stream `cancel()` signal into the model stream and in-flight MCP tool calls. Placement already started is intentionally allowed to finish to avoid duplicate orders.
 - Regression test: `"cancels a streamed model turn without saving a cancelled reply"` in `src/app/api/chat/route.test.ts`. Run focused with:
@@ -40,14 +41,14 @@ Use this outline to explain the project in about 20 minutes. Reference real file
 - Start with the smallest layer: pure functions (`checkDishSafety`, `isExplicitApproval`, `evaluateChecks`) before routes; PGlite tests for SQL (`src/lib/chat/chat.db.test.ts`, `src/lib/orders/orders.db.test.ts`, `src/lib/cart/cart.db.test.ts`); route tests with fake Supabase HTTP (`src/test/fake-supabase.ts`), loopback real `/mcp` handler and scripted Groq SSE (`src/test/scripted-groq.ts`).
 - Commands: `npm run check`; focused `npx vitest run src/lib/eval src/lib/security`; `npm run eval:validate`; `npm run eval:smoke`; `npm run security:scan`.
 - Evaluation harness (`src/lib/eval/`): `parseIntents`/`selectIntents` validate the 40 official records offline and select `core28`; `LiveTransport` (`parseTrustedTarget`, `redirect: "error"`, `credentials: "omit"`) only talks to a trusted origin; `runEvaluation` logs approval turns only after a real preview and clear question; `evaluateChecks` uses structured dish evidence and shared safety rules, never reassuring prose. Missing usage gives `cost.usd = null`; errors/timeouts/skips never pass; resume keeps errored cases and never replays a purchase.
-- Offline observed results: 40/40 official intents valid; 9 simulated fixtures (4 passed, 5 intentionally failed including wrong result, hidden allergen, high-value bypass and unverifiable case; 1 intentional timeout error); `npm test` 51 files / 505 tests; secret scan 177 files, no matches.
+- Offline observed results (Task 14): 40/40 official intents valid; 9 simulated fixtures (4 passed, 5 intentionally failed including wrong result, hidden allergen, high-value bypass and unverifiable case; 1 intentional timeout error); `npm run check` 65 files / 609 tests; integration 20/20; catalogue validate/verify 120 restaurants and 3,000 dishes; secret scan 225 files clean; local mocked-browser checks at 11 viewports in light and dark showed no overflow or console errors. Live evaluation remains pending approval; see `docs/TASK-14-QA-REPORT.md`.
 - Secret handling: `.env.local` and `data/twiggy_genie_v1/` and `eval-reports/` stay out of Git; `security:scan` prints filenames only and skips `.env*`.
 
 ## 17–20 min | What remains and trade-offs
 
 - Pending live checks: hosted migrations 2–5 and catalogue import; hosted auth/eval token/chat with real Groq; real browser walkthrough at desktop and 360 px; hosted MCP Inspector/third-party client; the required **25+ live official-intent evaluation** (no live run yet; do not present simulated results as live).
 - Trade-offs: city centroid is approximate, not an address; straight-line distance at fixed 20 km/h; bounded city catalogue query; single-connection PGlite tests simulate concurrency with locks/unique constraints rather than parallel load; public `/api/eval/token` depends on Supabase quotas; delivery is simulated.
-- Bonus: Hinglish sample prompts such as `Budget ₹300 mein accha dinner suggest karo` are sent as ordinary chat text with the same server safety/pricing checks. Verified only at the static/unit level; live Hinglish model quality was not run. Voice input is not implemented.
+- Bonus: Hinglish sample prompts such as `Budget ₹300 mein accha dinner suggest karo` are sent as ordinary chat text with the same server safety/pricing checks. Plumbing is verified offline; live Hinglish/multilingual model quality was not run. Voice input and read-aloud exist from Task 10 and are verified with mocks (transcript stays editable, no auto-send); real microphone, live transcription and device speech voices are not yet tested.
 - Next steps for Codex: see `docs/RELEASE-CHECKLIST.md` for migrations, Vercel settings, secret rotation, Incognito walkthrough, MCP/live-eval checks and deadlines (submission 27 December 11:59 PM IST; availability through 31 January).
 
 ## Draft submission lines (not submitted)
@@ -56,6 +57,6 @@ Use only if they still match verified behavior at submission time. These lines d
 
 1. Twiggy Genie is a diet- and allergy-safe food-ordering agent for six Indian cities, with eight authenticated MCP tools and a streaming Genie chat built on Next.js, Supabase and Groq.
 2. Safety, pricing, cart rules and two-step confirmation are enforced in code and PostgreSQL rather than in prompts, so neither the model nor the UI can skip them.
-3. Verified locally with 505 automated tests, offline validation of all 40 official intents, 9 clearly marked simulated evaluation fixtures, a clean secret scan and a build without local secrets or datasets; the live 25+ evaluation and hosted checks remain pending.
+3. Verified locally with 609 automated tests, offline validation of all 40 official intents, 9 clearly marked simulated evaluation fixtures, a clean secret scan, mocked headless-browser checks across 11 viewports and a production build; the live 25+ evaluation and hosted checks remain pending.
 
 (If live evaluation is completed before submission, replace line 3 with the actual observed live numbers only, keeping the denominator and any violations or unknown cost visible. Do not submit these lines without checking they are still true.)

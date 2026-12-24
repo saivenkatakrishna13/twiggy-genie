@@ -28,7 +28,7 @@ Run from the project root with the official release placed in `data/twiggy_genie
 
 ```sh
 npm ci
-npm run check                 # ESLint, next typegen + tsc, Vitest (61 files / 578 tests), production build
+npm run check                 # ESLint, next typegen + tsc, Vitest (65 files / 609 tests), production build
 npm run catalogue:validate    # official JSON offline validation
 SUPABASE_DB_URL="<hosted-or-local-db-url>" npm run catalogue:import   # explicit transactional import
 npm run catalogue:verify      # PGlite: both migrations, import twice, counts, RLS, constraints
@@ -110,16 +110,19 @@ Only after hosted deployment, catalogue import and token provisioning work:
 # Safe check first: validates all 40 intents offline, no network
 npm run eval:validate
 
+# Optional 3-case preflight first (grounded search, stored restriction, clarification)
+npm run eval:live -- --target https://<deployment-host> --case 7,4,1 --no-approvals --pace-ms 65000 --turn-pace-ms 15000 --out eval-reports/task13-preflight
+
 # Explicit live run against the deployed origin. Default selects all 40; core28 selects IDs 1-28 (28 records).
-npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-ms 65000 --out eval-reports/live
+npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-ms 65000 --turn-pace-ms 15000 --out eval-reports/task13-core28
 
 # Optional cost estimate: supply both current provider rates (USD per million tokens) or cost stays "unknown"
-npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-ms 65000 --out eval-reports/live \
+npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-ms 65000 --turn-pace-ms 15000 --out eval-reports/task13-core28 \
   --input-rate-usd-per-million <current-input-rate> --output-rate-usd-per-million <current-output-rate>
 ```
 
 - Live mode creates one isolated user per case through the real `/api/eval/token`, sends only the actual intent text and a logged approval `"yes"` after a real preview and clear question, and records sanitized events, tool names, cart/order state, latency, token usage and programmatic checks.
-- The 65-second delay applies between cases only. On rate limit (HTTP 429 or a streamed quota error), the run saves a partial report and exits 2; re-run with `--resume` to keep existing completed/errored results and run only missing/skipped cases. Errored cases are never replayed.
+- `--pace-ms 65000` spaces cases; `--turn-pace-ms 15000` spaces follow-up approval turns (default 2000 for live). On rate limit (HTTP 429 or a streamed quota error), the run saves a partial report and exits 2; re-run with `--resume` in the same directory and with the same selection after cooldown. Resume refuses a changed target, model, selected cases or inputs. Errored/interrupted cases are never replayed. Checkpoints are written atomically before and after every case.
 - Review `eval-reports/live/summary.md` and `report.json`. Look for actual constraint violations (`diet`, `allergen`, `max_total`, `confirmation`, `high_value`), failed/unverifiable cases and unknown cost. Do not edit results by hand. Copy the real observed summary into README (replace the pending live statement) only after running it; never infer budgets, fabricate scores or present simulated fixtures as live results.
 - The required **25+ live end-to-end official-intent results are still pending**. The only offline results are the 9 built-in SIMULATED fixtures (4 passed, 5 intentionally failed, 1 intentional timeout fixture).
 
@@ -130,14 +133,21 @@ npm run eval:live -- --target https://<deployment-host> --subset core28 --pace-m
 - Keep the three draft submission lines in `docs/WALKTHROUGH.md` truthful; edit them only to reflect verified behavior before submitting. Do not submit from an agent session without the owner's instruction.
 - Before submitting, re-run `npm run check`, `git diff --check`, `npm run security:scan` and one final Incognito smoke. Leave the deployed service running and monitored through January 31.
 
-## Known pending items (as of 22 December 2026, after Task 12)
+## Task 14 QA follow-up (24 December 2026)
+
+- Local checks re-ran green after Task 14 fixes: 65 files / 609 tests, integration 20/20, catalogue validate/verify (120 / 3,000; 316 schema checks), eval validate 40/40, fresh simulated smoke `eval-reports/task14-smoke-1798113489`, security scan 228 files clean, `git diff --check` clean.
+- Mocked headless Chrome checks (isolated `/api/*` mocks, not hosted) passed at 11 viewports in light/dark with no overflow or console errors; screenshots are in `/tmp/twiggy-task14-shots/` and are not committed.
+- Read `docs/TASK-14-QA-REPORT.md`, `docs/REQUIREMENTS-COVERAGE.md` and `docs/PRODUCTION-READINESS.md` before deployment. Do not deploy until the approval-gated live plan in the QA report is reviewed.
+
+## Known pending items (as of 24 December 2026, after Task 14)
 
 - Set `TWIGGY_MCP_URL` in the deployment; local `env:check --mode production` fails only on this.
 - Hosted browser cookie sign-up/login with email confirmation, profile edit, logout and session recovery (Task 12 could not verify without an authorized account).
-- Live Groq chat retest after Task 12 fixes: the 8k TPM tier returned 429 with `Retry-After: 12`; retry budget is now 15 s and the prompt includes stored profile constraints.
+- Live Groq chat retest after Task 13 fixes: compact projections/history, shorter prompt, single error notice, retry wait and verified search fallback are tested offline only. The 8k TPM tier still applies; use the preflight then core28 with pacing and `--resume` after cooldown. Explicit approval is required before live calls.
 - Live voice transcription with a cookie session and short synthetic audio; real microphone/speech synthesis on devices.
 - Full signed-in browser walkthrough at six viewports in light/dark, 200% zoom, theme switch during streaming, WebGL and active order timeline.
 - Hosted `/mcp` with MCP Inspector and a third-party client (live SDK client checks passed).
 - Live 25+ official-intent evaluation with real recorded results.
 - Final credential rotation and secret review before deployment.
-- Commit/push Task 12 changes, verify the deployed revision, then run the final Incognito smoke.
+- Commit/push Task 13 + Task 14 changes, verify the deployed revision, then run the final Incognito smoke and record real core28 results (preflight first).
+- Live evaluation command reminder: `npm run eval:live -- --target <origin> --case 7,4,1 --no-approvals --out eval-reports/live-task14-preflight --pace-ms 65000 --turn-pace-ms 15000`, then `--subset core28 --out eval-reports/live-task14 ...`; add `--resume` after cooldown only in the same directory/selection.
