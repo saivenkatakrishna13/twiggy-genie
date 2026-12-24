@@ -98,6 +98,30 @@ describe("evaluation CLI arguments", () => {
     }
     expect(parseEvalArgs(["--simulated", "--intents", "x.json"]).ok).toBe(false);
   });
+
+  it("parses optional local model-call and token caps and rejects invalid values", () => {
+    const defaults = parseEvalArgs([]);
+    expect(defaults.ok && defaults.config.maxModelCalls).toBeNull();
+    expect(defaults.ok && defaults.config.maxTotalTokens).toBeNull();
+    const capped = parseEvalArgs([
+      "--live",
+      "--target",
+      "https://genie.example.test",
+      "--max-model-calls",
+      "200",
+      "--max-total-tokens",
+      "350000",
+    ]);
+    expect(capped.ok).toBe(true);
+    if (capped.ok) {
+      expect(capped.config.maxModelCalls).toBe(200);
+      expect(capped.config.maxTotalTokens).toBe(350000);
+    }
+    expect(parseEvalArgs(["--max-model-calls", "0"]).ok).toBe(false);
+    expect(parseEvalArgs(["--max-model-calls", "abc"]).ok).toBe(false);
+    expect(parseEvalArgs(["--max-total-tokens", "0"]).ok).toBe(false);
+    expect(parseEvalArgs(["--max-total-tokens"]).ok).toBe(false);
+  });
 });
 
 describe("trusted target guard", () => {

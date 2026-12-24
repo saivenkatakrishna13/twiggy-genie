@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChatEvent } from "@/lib/chat/events";
 import {
   EvalTransportError,
@@ -222,5 +222,110 @@ describe("interrupted case recovery", () => {
     expect(run.cases[0].error).toBe("interrupted");
     expect(run.cases[1].status).toBe("completed");
     expect(transport.calls).toEqual(["Order paneer tikka"]);
+  });
+});
+
+describe("local spend caps and tool evidence pairing", () => {
+  it("stops before the next model call when the model-call cap is reached", async () => {
+    const transport = new CountingTransport();
+    const createToken = vi.spyOn(transport, "createToken");
+    const run = await runEvaluation({
+      transport,
+      intents: [intent, { ...intent, id: 961 }],
+      timeoutMs: 1000,
+      paceMs: 0,
+      allowApprovals: false,
+      rates: null,
+      budget: { maxModelCalls: 1, maxTotalTokens: null },
+    });
+    expect(run.stopReason).toBe("budget_exhausted");
+    expect(run.cases.map((entry) => entry.status)).toEqual(["completed", "skipped"]);
+    expect(createToken).toHaveBeenCalledTimes(1);
+    expect(run.cases[1].skipReason).toBe("budget_exhausted_in_earlier_case");
+    expect(transport.calls).toEqual(["Order paneer tikka"]);
+  });
+
+  it("stops before provisioning a second user if model token usage is unknown", async () => {
+    const transport = new CountingTransport();
+    const finish: ChatEvent = {
+      type: "end", conversation_id: conversationId, duration_ms: 5,
+      usage: { model_calls: 1, tool_calls: 0 },
+    };
+    transport.chat = async () => ({ events: [start, finish], durationMs: 5 });
+    const createToken = vi.spyOn(transport, "createToken");
+    const run = await runEvaluation({
+      transport, intents: [intent, { ...intent, id: 961 }],
+      timeoutMs: 1000, paceMs: 0, allowApprovals: false, rates: null,
+      budget: { maxModelCalls: null, maxTotalTokens: 1000 },
+    });
+    expect(run.stopReason).toBe("budget_exhausted");
+    expect(run.cases[1].status).toBe("skipped");
+    expect(createToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("pauses a budgeted run if the stream ends without usage", async () => {
+    const transport = new CountingTransport();
+    transport.chat = async () => ({ events: [start], durationMs: 5 });
+    const createToken = vi.spyOn(transport, "createToken");
+    const run = await runEvaluation({
+      transport,
+      intents: [intent, { ...intent, id: 961 }],
+      timeoutMs: 1000,
+      paceMs: 0,
+      allowApprovals: false,
+      rates: null,
+      budget: { maxModelCalls: 10, maxTotalTokens: null },
+    });
+    expect(run.stopReason).toBe("budget_exhausted");
+    expect(run.cases.map((entry) => entry.status)).toEqual(["error", "skipped"]);
+    expect(createToken).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops before a follow-up turn when reported tokens reach the cap", async () => {
+    const transport = new FollowUpTransport("ok");
+    const run = await runEvaluation({
+      transport,
+      intents: [intent, { ...intent, id: 961 }],
+      timeoutMs: 1000,
+      paceMs: 0,
+      allowApprovals: true,
+      rates: null,
+      budget: { maxModelCalls: null, maxTotalTokens: 10 },
+    });
+    expect(run.stopReason).toBe("budget_exhausted");
+    expect(transport.calls).toEqual(["Order paneer tikka"]);
+    expect(run.cases[0].status).toBe("error");
+    expect(run.cases[0].error).toBe("budget_exhausted");
+    expect(run.cases[0].turns.map((turn) => turn.purpose)).toEqual(["initial", "order_approval"]);
+    expect(run.cases[1].status).toBe("skipped");
+    expect(run.cases[1].skipReason).toBe("budget_exhausted_in_earlier_case");
+  });
+
+  it("pairs each tool_finish with the matching unfinished tool_start", async () => {
+    const events: ChatEvent[] = [
+      start,
+      { type: "tool_start", tool: "add_to_cart" },
+      { type: "tool_finish", tool: "add_to_cart", ok: true },
+      { type: "tool_start", tool: "add_to_cart" },
+      { type: "tool_finish", tool: "add_to_cart", ok: false },
+      { type: "tool_start", tool: "view_cart" },
+      { type: "tool_finish", tool: "view_cart", ok: true },
+      end(),
+    ];
+    const transport = new FollowUpTransport("ok");
+    transport.chat = async () => ({ events, durationMs: 5 });
+    const run = await runEvaluation({
+      transport,
+      intents: [{ ...intent, expect: { confirm_before_order: true } }],
+      timeoutMs: 1000,
+      paceMs: 0,
+      allowApprovals: false,
+      rates: null,
+    });
+    expect(run.cases[0].turns[0].toolCalls.map((call) => [call.name, call.ok])).toEqual([
+      ["add_to_cart", true],
+      ["add_to_cart", false],
+      ["view_cart", true],
+    ]);
   });
 });

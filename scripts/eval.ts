@@ -177,23 +177,25 @@ async function runWithCheckpoints(options: {
     context.selected
       .map((intent) => results.get(String(intent.id)))
       .filter((entry): entry is CaseResult => entry !== undefined);
-  const currentStopReason = (): "completed" | "rate_limited" =>
+  const currentStopReason = (): "completed" | "rate_limited" | "budget_exhausted" =>
     ordered().some((entry) => entry.error === "rate_limited" || entry.error === "model_rate_limited")
       ? "rate_limited"
-      : "completed";
+      : ordered().some((entry) => entry.error === "budget_exhausted" || entry.skipReason === "budget_exhausted_in_earlier_case")
+        ? "budget_exhausted"
+        : "completed";
   const interruptedNotes = (): string[] =>
     ordered().some((entry) => entry.error === "interrupted")
       ? [
           "One or more cases were interrupted mid-run and are recorded as errors. They are never replayed by --resume.",
         ]
       : [];
-  const build = () =>
+  const build = (stopReason = currentStopReason()) =>
     buildReport({
       mode,
       cases: ordered(),
       generatedAt: new Date().toISOString(),
       selection,
-      stopReason: currentStopReason(),
+      stopReason,
       rates: config.rates,
       ...(mode === "live" ? { targetOrigin } : {}),
       notes: [...context.baseNotes, ...interruptedNotes()],
@@ -216,6 +218,10 @@ async function runWithCheckpoints(options: {
     turnPaceMs: config.turnPaceMs,
     allowApprovals: config.allowApprovals,
     rates: config.rates,
+    budget:
+      config.maxModelCalls !== null || config.maxTotalTokens !== null
+        ? { maxModelCalls: config.maxModelCalls, maxTotalTokens: config.maxTotalTokens }
+        : null,
     existing: existing ?? undefined,
     resume: config.resume,
     onCaseStart: async (intent) => {
@@ -241,7 +247,7 @@ async function runWithCheckpoints(options: {
       await persist();
     },
   });
-  const report = { ...build(), stopReason: run.stopReason };
+  const report = build(run.stopReason);
   await writeReports(config.outDir, report);
   return { run, report };
 }
@@ -352,8 +358,14 @@ async function main(): Promise<void> {
     existing,
   });
   const paths = { jsonPath: path.join(config.outDir, "report.json"), markdownPath: path.join(config.outDir, "summary.md") };
+  const stoppedLabel =
+    run.stopReason === "completed"
+      ? "complete"
+      : run.stopReason === "rate_limited"
+        ? "stopped early (rate limit)"
+        : "stopped early (budget exhausted)";
   console.log(
-    `Live evaluation ${run.stopReason === "completed" ? "complete" : "stopped early (rate limit)"}. ` +
+    `Live evaluation ${stoppedLabel}. ` +
       `Attempted ${report.counts.attempted}, passed ${report.counts.passed}, failed ${report.counts.failed}, ` +
       `errors ${report.counts.errored}, skipped ${report.counts.skipped}.`,
   );
@@ -365,6 +377,11 @@ async function main(): Promise<void> {
       `Rate limit reached. The partial report is saved. Re-run later with --resume to keep existing results and run only missing or skipped cases. Existing cases, including errors, are never replayed.`,
     );
     process.exitCode = 2;
+  } else if (run.stopReason === "budget_exhausted") {
+    console.log(
+      "Budget threshold reached or required usage missing. The partial report is saved; remaining cases were skipped. Resume only within the approved budget.",
+    );
+    process.exitCode = 3;
   }
 }
 
@@ -376,6 +393,11 @@ function runNotes(config: EvalCliConfig): string[] {
   if (config.mode === "live" && config.rates === null) {
     notes.push(
       "Token rates were not supplied, so cost is reported as unknown. Configure both rate options from current provider pricing if an estimate is needed.",
+    );
+  }
+  if (config.maxModelCalls !== null || config.maxTotalTokens !== null) {
+    notes.push(
+      `Local spend caps for this run: max model calls=${config.maxModelCalls ?? "none"}, max total tokens=${config.maxTotalTokens ?? "none"} (reported usage only; checked before each model turn). Caps apply per invocation, not across resume runs.`,
     );
   }
   return notes;

@@ -35,7 +35,38 @@ export type EvalErrorCode =
   | "protocol_error"
   | "http_error"
   | "stream_incomplete"
-  | "unavailable";
+  | "unavailable"
+  | "budget_exhausted";
+
+// Stop between turns. A single turn may make multiple model calls and
+// exceed a threshold before the server returns its usage.
+export type EvalBudgetLimits = {
+  maxModelCalls: number | null;
+  maxTotalTokens: number | null;
+};
+
+export type EvalBudgetUsage = {
+  modelCalls: number;
+  totalTokens: number;
+  tokensMissing: boolean;
+  usageMissing?: boolean;
+};
+
+export function budgetExhausted(
+  limits: EvalBudgetLimits | null | undefined,
+  usage: EvalBudgetUsage,
+): boolean {
+  if (!limits) return false;
+  if (usage.usageMissing && (limits.maxModelCalls !== null || limits.maxTotalTokens !== null)) return true;
+  if (limits.maxTotalTokens !== null && usage.tokensMissing) return true;
+  if (limits.maxModelCalls !== null && usage.modelCalls >= limits.maxModelCalls) return true;
+  if (limits.maxTotalTokens !== null && usage.totalTokens >= limits.maxTotalTokens) return true;
+  return false;
+}
+
+export function createBudgetUsage(): EvalBudgetUsage {
+  return { modelCalls: 0, totalTokens: 0, tokensMissing: false };
+}
 
 export class EvalTransportError extends Error {
   readonly code: EvalErrorCode;
@@ -168,6 +199,9 @@ function parseTurnEvents(events: readonly ChatEvent[], turnIndex: number): Parse
     conversationId: null,
     hasEnd: false,
   };
+  // Track unfinished starts per tool name so a second call to the same tool is
+  // never matched to an earlier completed call's record.
+  const unfinished = new Map<string, ToolCallRecord[]>();
   for (const event of events) {
     switch (event.type) {
       case "conversation":
@@ -176,19 +210,16 @@ function parseTurnEvents(events: readonly ChatEvent[], turnIndex: number): Parse
       case "text_delta":
         parsed.assistantText += event.text;
         break;
-      case "tool_start":
-        parsed.toolCalls.push({ name: event.tool, ok: false, turnIndex });
+      case "tool_start": {
+        const record: ToolCallRecord = { name: event.tool, ok: false, turnIndex };
+        parsed.toolCalls.push(record);
+        const queue = unfinished.get(event.tool);
+        if (queue) queue.push(record);
+        else unfinished.set(event.tool, [record]);
         break;
+      }
       case "tool_finish": {
-        let pending: ToolCallRecord | undefined;
-        for (let index = parsed.toolCalls.length - 1; index >= 0; index--) {
-          const candidate = parsed.toolCalls[index];
-          if (candidate.name === event.tool && !candidate.ok) {
-            // Find the latest recorded start that has not received a finish yet.
-            pending = candidate;
-            break;
-          }
-        }
+        const pending = unfinished.get(event.tool)?.shift();
         if (pending) pending.ok = event.ok;
         else parsed.toolCalls.push({ name: event.tool, ok: event.ok, turnIndex });
         break;
@@ -316,6 +347,7 @@ export type RunCaseOptions = {
   rates: CostRates | null;
   turnPaceMs?: number;
   sleepFn?: (ms: number) => Promise<void>;
+  budget?: { limits: EvalBudgetLimits; usage: EvalBudgetUsage };
 };
 
 export async function runCase(
@@ -345,6 +377,12 @@ export async function runCase(
       await waitTurn(options.turnPaceMs ?? 0);
     }
     try {
+      if (options.budget && budgetExhausted(options.budget.limits, options.budget.usage)) {
+        throw new EvalTransportError(
+          "budget_exhausted",
+          "The configured model-call or token budget was reached.",
+        );
+      }
       const result = await transport.chat({
         token,
         message,
@@ -353,6 +391,15 @@ export async function runCase(
         timeoutMs: options.timeoutMs,
       });
       const parsed = parseTurnEvents(result.events, turnIndex);
+      if (options.budget && !parsed.usage) options.budget.usage.usageMissing = true;
+      if (options.budget && parsed.usage) {
+        options.budget.usage.modelCalls += parsed.usage.modelCalls;
+        if (typeof parsed.usage.totalTokens === "number") {
+          options.budget.usage.totalTokens += parsed.usage.totalTokens;
+        } else if (parsed.usage.modelCalls > 0) {
+          options.budget.usage.tokensMissing = true;
+        }
+      }
       if (parsed.conversationId) conversationId = parsed.conversationId;
       let error: string | null = parsed.errors[0]?.code ?? null;
       if (!error && !parsed.hasEnd) error = "stream_incomplete";
@@ -399,10 +446,13 @@ export async function runCase(
       return { record, events: result.events };
     } catch (error) {
       const rateLimited = error instanceof EvalTransportError && error.code === "rate_limited";
-      // An initial-turn rate limit is reported by runEvaluation as an error
-      // case. A follow-up rate limit keeps the already completed initial turn
-      // and its evidence in the current case record.
-      if (rateLimited && purpose === "initial") {
+      if (options.budget && !rateLimited) options.budget.usage.usageMissing = true;
+      const budgetStopped =
+        error instanceof EvalTransportError && error.code === "budget_exhausted";
+      // An initial-turn rate limit or budget stop is reported by runEvaluation
+      // as an error case and stops the run. A follow-up failure keeps the
+      // already completed initial turn and its evidence in this case record.
+      if ((rateLimited || budgetStopped) && purpose === "initial") {
         throw error;
       }
       const code = error instanceof EvalTransportError ? error.code : "transport_error";
@@ -416,7 +466,11 @@ export async function runCase(
         errors: [
           {
             code,
-            message: rateLimited ? "The request was rate limited." : "The request did not complete.",
+            message: budgetStopped
+              ? "The configured model-call or token budget was reached."
+              : rateLimited
+                ? "The request was rate limited."
+                : "The request did not complete.",
           },
         ],
         previews: [],
@@ -479,6 +533,7 @@ export type RunEvaluationOptions = {
   rates: CostRates | null;
   existing?: CaseResult[];
   resume?: boolean;
+  budget?: EvalBudgetLimits | null;
   onCaseStart?: (intent: EvalIntent) => void | Promise<void>;
   onCase?: (result: CaseResult) => void | Promise<void>;
   sleepFn?: (ms: number) => Promise<void>;
@@ -486,7 +541,7 @@ export type RunEvaluationOptions = {
 
 export type RunEvaluationResult = {
   cases: CaseResult[];
-  stopReason: "completed" | "rate_limited";
+  stopReason: "completed" | "rate_limited" | "budget_exhausted";
   resumedCount: number;
 };
 
@@ -504,9 +559,11 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
   }
   const wait = options.sleepFn ?? ((ms: number) => sleep(ms));
   const cases: CaseResult[] = [];
-  let stopReason: "completed" | "rate_limited" = "completed";
+  let stopReason: "completed" | "rate_limited" | "budget_exhausted" = "completed";
   let resumedCount = 0;
   let executedSinceWait = false;
+  const budgetLimits = options.budget ?? null;
+  const budgetUsage = createBudgetUsage();
 
   for (const intent of options.intents) {
     const existing = existingById.get(String(intent.id));
@@ -516,13 +573,19 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
       await options.onCase?.(existing);
       continue;
     }
-    if (stopReason === "rate_limited") {
+    if (stopReason === "completed" && budgetExhausted(budgetLimits, budgetUsage)) {
+      stopReason = "budget_exhausted";
+    }
+    if (stopReason !== "completed") {
       const skipped = evaluateCase(intent, emptyEvidence(), {
         caseId: intent.id,
         mode: options.transport.kind,
         status: "skipped",
         error: null,
-        skipReason: "rate_limited_in_earlier_case",
+        skipReason:
+          stopReason === "rate_limited"
+            ? "rate_limited_in_earlier_case"
+            : "budget_exhausted_in_earlier_case",
         latencyMs: 0,
         rates: options.rates,
       });
@@ -544,6 +607,7 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
         rates: options.rates,
         turnPaceMs: options.turnPaceMs ?? 0,
         ...(options.sleepFn ? { sleepFn: options.sleepFn } : {}),
+        ...(budgetLimits ? { budget: { limits: budgetLimits, usage: budgetUsage } } : {}),
       });
       executedSinceWait = true;
     } catch (error) {
@@ -561,6 +625,8 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
     }
     if (result.error === "rate_limited" || result.error === "model_rate_limited") {
       stopReason = "rate_limited";
+    } else if (result.error === "budget_exhausted") {
+      stopReason = "budget_exhausted";
     }
     cases.push(result);
     await options.onCase?.(result);

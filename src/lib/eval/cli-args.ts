@@ -18,6 +18,8 @@ export type EvalCliConfig = {
   turnPaceMs: number;
   resume: boolean;
   allowApprovals: boolean;
+  maxModelCalls: number | null;
+  maxTotalTokens: number | null;
   rates: CostRates | null;
   intentsPath: string | null;
   help: boolean;
@@ -49,6 +51,8 @@ Options:
   --turn-pace-ms <n>          Delay between follow-up turns such as approvals (default 2000 live, 0 otherwise)
   --resume                    Keep existing case results in the report; run only missing/skipped cases
   --no-approvals              Do not send logged follow-up approval turns for previews
+  --max-model-calls <n>       Stop before the next model turn once this run reaches n model calls
+  --max-total-tokens <n>      Stop before the next model turn once reported usage reaches n tokens
   --input-rate-usd-per-million <n>   Optional token rate for cost estimate (both rates required)
   --output-rate-usd-per-million <n>  Optional token rate for cost estimate (both rates required)
   --intents <path>            Override the official intents path (default data/twiggy_genie_v1/intents.json)
@@ -71,6 +75,8 @@ function defaultConfig(): EvalCliConfig {
     turnPaceMs: 0,
     resume: false,
     allowApprovals: true,
+    maxModelCalls: null,
+    maxTotalTokens: null,
     rates: null,
     intentsPath: null,
     help: false,
@@ -142,7 +148,7 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliParseResult {
       config.resume = true;
     } else if (arg === "--no-approvals") {
       config.allowApprovals = false;
-    } else if (arg === "--target" || arg === "--out" || arg === "--case" || arg === "--count" || arg === "--subset" || arg === "--timeout-ms" || arg === "--pace-ms" || arg === "--turn-pace-ms" || arg === "--intents" || arg === "--input-rate-usd-per-million" || arg === "--output-rate-usd-per-million") {
+    } else if (arg === "--target" || arg === "--out" || arg === "--case" || arg === "--count" || arg === "--subset" || arg === "--timeout-ms" || arg === "--pace-ms" || arg === "--turn-pace-ms" || arg === "--max-model-calls" || arg === "--max-total-tokens" || arg === "--intents" || arg === "--input-rate-usd-per-million" || arg === "--output-rate-usd-per-million") {
       const taken = takeValue(index, arg);
       if (!taken.ok) return taken;
       index = taken.next;
@@ -180,6 +186,14 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliParseResult {
         if (!parsed.ok) return parsed;
         config.turnPaceMs = parsed.value;
         turnPaceSpecified = true;
+      } else if (arg === "--max-model-calls") {
+        const parsed = parseWholeNumber(value, "--max-model-calls", 1, 100_000);
+        if (!parsed.ok) return parsed;
+        config.maxModelCalls = parsed.value;
+      } else if (arg === "--max-total-tokens") {
+        const parsed = parseWholeNumber(value, "--max-total-tokens", 1, 100_000_000);
+        if (!parsed.ok) return parsed;
+        config.maxTotalTokens = parsed.value;
       } else if (arg === "--intents") {
         if (value.trim().length === 0) return { ok: false, error: "--intents requires a file path." };
         config.intentsPath = value.trim();

@@ -245,7 +245,7 @@ export type EvalReport = {
     intentsDigest: string;
     note: string;
   };
-  stopReason: "completed" | "rate_limited";
+  stopReason: "completed" | "rate_limited" | "budget_exhausted";
   counts: ReportCounts;
   taskSuccess: {
     passed: number;

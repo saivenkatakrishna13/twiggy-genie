@@ -34,7 +34,7 @@ export type BuildReportInput = {
   cases: CaseResult[];
   generatedAt: string;
   selection: EvalReport["selection"];
-  stopReason: "completed" | "rate_limited";
+  stopReason: "completed" | "rate_limited" | "budget_exhausted";
   rates: CostRates | null;
   targetOrigin?: string | null;
   notes?: string[];
@@ -153,6 +153,11 @@ export function buildReport(input: BuildReportInput): EvalReport {
   if (input.stopReason === "rate_limited") {
     notes.push(
       "Run stopped early after a rate limit. The partial report was saved. Resume keeps existing case results and runs only missing or skipped cases; a purchase is never replayed.",
+    );
+  }
+  if (input.stopReason === "budget_exhausted") {
+    notes.push(
+      "Run stopped early because a budget threshold was reached or required usage was unavailable. The partial report was saved and remaining cases were skipped.",
     );
   }
 
