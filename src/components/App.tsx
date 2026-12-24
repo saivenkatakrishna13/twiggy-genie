@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createSequenceGate } from "@/lib/web/sequence";
 import type { CartView, MutateCartInput } from "@/lib/cart/schema";
 import type { Order } from "@/lib/orders/schema";
 import type { Profile } from "@/lib/profile/schema";
@@ -96,8 +97,17 @@ export function App() {
   );
 
   const cartBusyRef = useRef(false);
+  const sessionVersionRef = useRef(0);
+  const cartRefreshGate = useRef(createSequenceGate());
   const announceTimer = useRef<number | null>(null);
   const cartSectionRef = useRef<HTMLDivElement>(null);
+  const swapDialogRef = useRef<HTMLDivElement>(null);
+  const swapReturnFocusRef = useRef<HTMLElement | null>(null);
+
+  const invalidateSessionWork = useCallback(() => {
+    sessionVersionRef.current += 1;
+    cartRefreshGate.current.invalidate();
+  }, []);
 
   const announce = useCallback((message: string) => {
     if (announceTimer.current !== null) window.clearTimeout(announceTimer.current);
@@ -116,10 +126,12 @@ export function App() {
   );
 
   const handleSessionExpired = useCallback(() => {
+    invalidateSessionWork();
     setSession({ status: "signed_out" });
     setCart(null);
     setCartError(null);
     setCartMessage(null);
+    setCartLoading(false);
     setCartBusy(false);
     cartBusyRef.current = false;
     setBanner(null);
@@ -129,12 +141,17 @@ export function App() {
     setOrderUpdates([]);
     setSessionNotice("Your session ended. Sign in again to continue.");
     announce("Your session ended. Sign in again.");
-  }, [announce]);
+  }, [announce, invalidateSessionWork]);
 
   const refreshCart = useCallback(async () => {
+    const sessionVersion = sessionVersionRef.current;
+    const token = cartRefreshGate.current.next();
+    const isCurrent = () =>
+      sessionVersion === sessionVersionRef.current && cartRefreshGate.current.isCurrent(token);
     setCartLoading(true);
     setCartMessage(null);
     const result = await loadCart();
+    if (!isCurrent()) return;
     setCartLoading(false);
     if (!result.ok) {
       if (result.status === 401) {
@@ -156,6 +173,10 @@ export function App() {
   const recoverSession = useCallback(
     async (announceMessage?: string) => {
       const next = await loadSession();
+      invalidateSessionWork();
+      cartBusyRef.current = false;
+      setCartBusy(false);
+      setCartLoading(false);
       if (next.status === "signed_in") {
         setSession(next);
         setSessionNotice(null);
@@ -176,7 +197,7 @@ export function App() {
       setSession({ status: "signed_out" });
       setCart(null);
     },
-    [announce, refreshCart],
+    [announce, invalidateSessionWork, refreshCart],
   );
 
   useEffect(() => {
@@ -197,12 +218,14 @@ export function App() {
           details: [],
         };
       }
+      const sessionVersion = sessionVersionRef.current;
       cartBusyRef.current = true;
       setCartBusy(true);
       setCartMessage(null);
       setBanner(null);
       const key = newClientId("cart");
       const result = await mutateCart(withCartMeta(input, cart?.version, key));
+      if (sessionVersion !== sessionVersionRef.current) return null;
       cartBusyRef.current = false;
       setCartBusy(false);
       if (!result.ok) {
@@ -220,6 +243,8 @@ export function App() {
         }
         return result;
       }
+      cartRefreshGate.current.invalidate();
+      setCartLoading(false);
       setCart(result.data.cart);
       setCartError(null);
       const message =
@@ -239,6 +264,8 @@ export function App() {
     async (dishId: string, restaurantId: string, restaurantName: string) => {
       const existing = cart?.restaurant ?? null;
       if (existing && existing.id !== restaurantId) {
+        swapReturnFocusRef.current =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
         setPendingSwap({ dishId, currentName: existing.name, newName: restaurantName });
         return;
       }
@@ -307,10 +334,12 @@ export function App() {
       setBanner({ tone: "error", text: result.message });
       return;
     }
+    invalidateSessionWork();
     setSession({ status: "signed_out" });
     setCart(null);
     setCartError(null);
     setCartMessage(null);
+    setCartLoading(false);
     setCartBusy(false);
     cartBusyRef.current = false;
     setPendingSwap(null);
@@ -322,15 +351,44 @@ export function App() {
     setSessionNotice(null);
     setTab("browse");
     announce("You are signed out.");
-  }, [announce]);
+  }, [announce, invalidateSessionWork]);
 
   useEffect(() => {
     if (!pendingSwap) return;
+    const dialog = swapDialogRef.current;
+    const focusableSelector =
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setPendingSwap(null);
+      if (event.key === "Escape") {
+        setPendingSwap(null);
+        return;
+      }
+      if (event.key !== "Tab" || !dialog) return;
+      const items = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector)).filter(
+        (item) => item.offsetParent !== null || item === document.activeElement,
+      );
+      if (items.length === 0) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
     }
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      const previous = swapReturnFocusRef.current;
+      swapReturnFocusRef.current = null;
+      if (previous && document.contains(previous)) previous.focus();
+    };
   }, [pendingSwap]);
 
   function scrollToCart() {
@@ -757,11 +815,13 @@ export function App() {
             onClick={() => setPendingSwap(null)}
           />
           <div
+            ref={swapDialogRef}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="swap-title"
             aria-describedby="swap-description"
-            className="animate-sheet-up relative z-10 w-full max-w-md rounded-[24px] border border-line bg-surface p-5 shadow-sheet"
+            tabIndex={-1}
+            className="animate-sheet-up relative z-10 w-full max-w-md rounded-[24px] border border-line bg-surface p-5 shadow-sheet outline-none"
           >
             <h2 id="swap-title" className="font-display text-xl font-semibold tracking-tight">
               Replace your cart?

@@ -168,6 +168,7 @@ export function BrowsePanel({
     async (query: SearchQueryInput) => {
       const requestId = ++requestRef.current;
       setLoading(true);
+      setLoadingMore(false);
       setError(null);
       setLoadMoreError(null);
       const result = await searchRestaurants({ ...query, page: 1 });
@@ -294,6 +295,7 @@ export function BrowsePanel({
       setMenu(null);
       setMenuError(null);
       setMenuLoading(true);
+      setMenuLoadingMore(false);
       const result = await getMenu(restaurant.id, { page: 1 });
       if (requestId !== menuRequestRef.current) return;
       setMenuLoading(false);
@@ -529,7 +531,7 @@ export function BrowsePanel({
               <button
                 type="button"
                 onClick={onEditProfile}
-                className="ml-1 rounded-md font-semibold text-success underline underline-offset-2 hover:text-ink"
+                className="ml-1 inline-flex min-h-6 items-center rounded-md px-1 font-semibold text-success underline underline-offset-2 hover:text-ink"
               >
                 Change
               </button>
