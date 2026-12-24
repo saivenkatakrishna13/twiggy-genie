@@ -7,6 +7,20 @@ import {
   projectToolResultForModel,
 } from "./model-context";
 
+describe("cart replacement note", () => {
+  const data = { results: [{ id: "R201", name: "Spice Kitchen", sample_dishes: [] }] };
+  const project = (cartRestaurantId: string | null | undefined, value = data) =>
+    projectToolResultForModel("search_restaurants", value, cartRestaurantId);
+
+  it("warns only when every result is outside the restaurant already in the cart", () => {
+    expect(project("R073").cart_note).toContain("replaces the current cart");
+    expect(project("R201").cart_note).toBeUndefined();
+    expect(project(null).cart_note).toBeUndefined();
+    expect(project(undefined).cart_note).toBeUndefined();
+    expect(project("R073", { results: [] }).cart_note).toBeUndefined();
+  });
+});
+
 function dish(id: string, name: string, price: number, allergens: string[] = []) {
   return {
     id,

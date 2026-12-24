@@ -5,6 +5,7 @@ import { streamText, tool, type ModelMessage, type ToolCallPart, type ToolSet } 
 import { geminiFallbackSettings } from "@/lib/ai/gemini";
 import { groqChatSettings } from "@/lib/ai/groq";
 import { openMcpClient, type McpClientHandle } from "@/lib/ai/mcp-client";
+import { readCartState } from "@/lib/cart/store";
 import { readProfile } from "@/lib/profile/store";
 import { buildSystemPrompt } from "./prompt";
 import { stripNullValues, toModelToolInputSchema } from "./tool-schema";
@@ -59,6 +60,18 @@ const MAX_TOOL_RESULT_CHARS = 8000;
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_ASSISTANT_SAVE_CHARS = 8000;
 const MAX_TEXT_DELTA_CHARS = 4000;
+
+const CHECKOUT_REQUEST =
+  /\b(?:check\s?out|preview|review|confirm|place|bill|total|buy|proceed|order (?:it|this|these|now|my cart))\b/i;
+
+// Asking for ideas never changes the cart, whichever model answers.
+const SUGGESTION_REQUEST =
+  /\b(?:suggest(?:ions?)?|recommend(?:ations?)?|ideas?|batao|dikhao)\b/i;
+const CART_REQUEST = /\b(?:add|order|buy|cart|book|get me|swap|replace|remove)\b/i;
+
+function isSuggestionOnly(message: string): boolean {
+  return SUGGESTION_REQUEST.test(message) && !CART_REQUEST.test(message);
+}
 
 // Chat-only flag: the server previews right after the last add, which saves a
 // whole model call. It is removed before the strict MCP tool is called.
@@ -553,7 +566,7 @@ async function runModelTurn(
   // the slowest one instead of their sum.
   const toolsReady = openTools(context);
   try {
-    const [cancelled, opened, history, profileResult] = await Promise.all([
+    const [cancelled, opened, history, profileResult, cartResult] = await Promise.all([
       supersedePending ? cancelPendingActions(context.supabase, context.conversationId) : null,
       toolsReady,
       loadConversationMessages(
@@ -563,6 +576,7 @@ async function runModelTurn(
         MAX_HISTORY_MESSAGES,
       ),
       readProfile(context.supabase, context.userId),
+      readCartState(context.supabase, context.userId),
     ]);
     if (cancelled && !cancelled.ok) {
       await failTurn(context, "chat_unavailable", "Chat is not available right now. Try again.", {
@@ -606,7 +620,10 @@ async function runModelTurn(
           defaultBudgetInr: profileResult.data.defaultBudgetInr,
         }
       : null;
-    const systemPrompt = buildSystemPrompt(profile);
+    const cartRestaurantId = !cartResult.ok
+      ? undefined
+      : cartResult.data.items.length > 0 ? cartResult.data.restaurantId : null;
+    const systemPrompt = buildSystemPrompt(profile, cartRestaurantId);
     const modelMessages: ModelMessage[] = buildModelHistory(history.data) as ModelMessage[];
     const cancellationId = requestedCancellation(message);
 
@@ -614,6 +631,8 @@ async function runModelTurn(
     let stopped = false;
     let verifiedFallback: string | null = null;
     const readCache = new Map<string, { ok: true; data: Record<string, unknown> }>();
+    let lookedForFood = false;
+    let cartChanged = false;
     let fallback: ReturnType<typeof geminiFallbackSettings> = null;
     let groqFailure: unknown = null;
 
@@ -826,6 +845,55 @@ async function runModelTurn(
         }
         let args = parsedArgs.data as unknown as Record<string, unknown>;
 
+        if (call.toolName === "add_to_cart" && isSuggestionOnly(message)) {
+          addFailed = true;
+          lookedForFood = true;
+          context.emit({ type: "tool_finish", tool: "add_to_cart", ok: false });
+          resultParts.push({
+            type: "tool-result",
+            toolCallId: call.toolCallId,
+            toolName: "add_to_cart",
+            output: {
+              type: "text",
+              value: JSON.stringify({
+                error: {
+                  code: "suggestions_only",
+                  message:
+                    "The customer asked only for suggestions, so the cart was not changed. Reply with up to three options and let them choose.",
+                },
+              }),
+            },
+          });
+          continue;
+        }
+
+        // The customer asked for food that was not added. Previewing the old
+        // cart would hide that, so the model must explain it instead.
+        if (
+          call.toolName === "preview_order" &&
+          lookedForFood &&
+          !cartChanged &&
+          !CHECKOUT_REQUEST.test(message)
+        ) {
+          context.emit({ type: "tool_finish", tool: "preview_order", ok: false });
+          resultParts.push({
+            type: "tool-result",
+            toolCallId: call.toolCallId,
+            toolName: "preview_order",
+            output: {
+              type: "text",
+              value: JSON.stringify({
+                error: {
+                  code: "nothing_added",
+                  message:
+                    "Nothing was added for this request, so do not preview the unchanged cart. Tell the customer what is unavailable and list real options.",
+                },
+              }),
+            },
+          });
+          continue;
+        }
+
         // Keep the first model context small. Other MCP clients keep their
         // original defaults, and explicit page sizes remain available.
         if (args.page_size === undefined && (call.toolName === "search_restaurants" || call.toolName === "get_menu")) {
@@ -893,7 +961,7 @@ async function runModelTurn(
         }
 
         if (!outcome.ok) {
-          if (call.toolName === "add_to_cart") addFailed = true;
+          if (call.toolName === "add_to_cart") addFailed = lookedForFood = true;
           context.emit({ type: "tool_finish", tool: call.toolName, ok: false });
           resultParts.push({
             type: "tool-result",
@@ -914,6 +982,8 @@ async function runModelTurn(
         }
 
         const data = outcome.data;
+        if (call.toolName === "add_to_cart") cartChanged = true;
+        if (call.toolName === "search_restaurants" || call.toolName === "get_menu") lookedForFood = true;
         if (call.toolName === "add_to_cart" || call.toolName === "view_cart") {
           const summary = toCartSummary(data.cart);
           if (summary) {
@@ -985,7 +1055,7 @@ async function runModelTurn(
         context.emit({ type: "tool_finish", tool: call.toolName, ok: true });
         const fallback = buildVerifiedFallback(call.toolName, data);
         if (fallback) verifiedFallback = fallback;
-        const serialized = JSON.stringify(projectToolResultForModel(call.toolName, data));
+        const serialized = JSON.stringify(projectToolResultForModel(call.toolName, data, cartRestaurantId));
         resultParts.push({
           type: "tool-result",
           toolCallId: call.toolCallId,

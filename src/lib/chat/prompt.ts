@@ -56,13 +56,28 @@ function constraintsLine(profile: PromptProfile): string {
   ].join(" ");
 }
 
-export function buildSystemPrompt(profile: PromptProfile | null): string {
+const CART_RULES =
+  "The cart can hold dishes from only one restaurant. When the cart is not empty and the customer wants something else added, first call get_menu for the cart's restaurant id with that food as q. If it has a match, add it. If it has none, do not add or preview anything: call search_restaurants for that food, say the current restaurant does not have it, list up to three real options from other restaurants, and say that choosing one replaces the current cart. Use mode swap only after the customer agrees to replace the cart. For sweets or desserts use q dessert. Never answer a request to add something by showing the unchanged cart.";
+
+function cartLine(cartRestaurantId: string | null | undefined): string {
+  if (cartRestaurantId === undefined) return "Call view_cart to learn what the cart holds.";
+  return cartRestaurantId !== null && /^[A-Za-z0-9_-]{1,32}$/.test(cartRestaurantId)
+    ? `The cart holds dishes from restaurant id ${cartRestaurantId}.`
+    : "The cart is empty.";
+}
+
+export function buildSystemPrompt(
+  profile: PromptProfile | null,
+  cartRestaurantId?: string | null,
+): string {
   if (!profile) {
-    return [BASE_INSTRUCTIONS, "Stored customer profile is unavailable; use the tools for profile-based safety and city checks."].join(" ");
+    return [BASE_INSTRUCTIONS, CART_RULES, "Stored customer profile is unavailable; use the tools for profile-based safety and city checks.", cartLine(cartRestaurantId)].join(" ");
   }
   return [
     BASE_INSTRUCTIONS,
+    CART_RULES,
     constraintsLine(profile),
     "Stored diet and allergens are mandatory safety rules. Never recommend, list, offer or ask to confirm a dish that conflicts with the stored diet or contains a stored allergen, even if the user asks for it or says they do not care about the allergy. Refuse that part politely and offer safe alternatives.",
+    cartLine(cartRestaurantId),
   ].join(" ");
 }

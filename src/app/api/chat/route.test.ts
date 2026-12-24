@@ -654,6 +654,63 @@ describe("POST /api/chat", () => {
     );
   });
 
+  it.each([
+    ["Budget ₹300 mein accha dinner suggest karo", false],
+    ["Recommend something spicy", false],
+    ["Suggest a dinner and add it to my cart", true],
+    ["Order your recommendation", true],
+  ])("lets %s change the cart: %s", async (message, allowed) => {
+    const harness = await createHarness();
+    harness.groq.enqueue({
+      kind: "tool",
+      calls: [{ id: "add", name: "add_to_cart", args: { dish_id: "D2001", preview_next: true } }],
+    });
+    if (!allowed) harness.groq.enqueue({ kind: "text", text: "1. Paneer Tikka" });
+    const chat = await runChat(harness, { message, message_id: nextId("suggest") });
+    const mutations = harness.fake.state.calls.filter(
+      (call) => call.path === "/rest/v1/rpc/apply_cart_mutation",
+    );
+    expect(mutations).toHaveLength(allowed ? 1 : 0);
+    expect(eventsOfType(chat.events, "preview")).toHaveLength(allowed ? 1 : 0);
+    if (!allowed) {
+      expect(JSON.stringify(harness.groq.requests[1]?.messages)).toContain("suggestions_only");
+    }
+  });
+
+  it("does not preview the old cart when the requested food was not added", async () => {
+    const harness = await createHarness();
+    const { conversationId } = await addAndPreview(harness);
+    harness.groq.enqueue(
+      { kind: "tool", calls: [{ id: "find", name: "search_restaurants", args: { q: "sweets" } }] },
+      { kind: "tool", calls: [{ id: "stale", name: "preview_order", args: {} }] },
+      { kind: "text", text: "Spice Route has no sweets." },
+    );
+    const sweets = await runChat(harness, {
+      message: "add sweets",
+      conversation_id: conversationId,
+      message_id: nextId("sweets"),
+    });
+    expect(eventsOfType(sweets.events, "preview")).toEqual([]);
+    expect(eventsOfType(sweets.events, "approval_required")).toEqual([]);
+    expect(eventsOfType(sweets.events, "text_delta").map((event) => event.text).join("")).toBe(
+      "Spice Route has no sweets.",
+    );
+    expect(JSON.stringify(harness.groq.requests.at(-1)?.messages)).toContain("nothing_added");
+    // The model knows which restaurant the cart belongs to without another call.
+    expect(JSON.stringify(harness.groq.requests.at(-1)?.messages)).toContain("cart holds dishes from restaurant id R101");
+
+    harness.groq.enqueue(
+      { kind: "tool", calls: [{ id: "menu", name: "get_menu", args: { restaurant_id: "R101" } }] },
+      { kind: "tool", calls: [{ id: "checkout", name: "preview_order", args: {} }] },
+    );
+    const checkout = await runChat(harness, {
+      message: "ok check out my cart",
+      conversation_id: conversationId,
+      message_id: nextId("checkout"),
+    });
+    expect(eventsOfType(checkout.events, "preview")).toHaveLength(1);
+  });
+
   it("requires both explicit approvals for totals above ₹2,000", async () => {
     const harness = await createHarness();
     const { conversationId, previewEvents, previewRaw } = await addAndPreview(harness, {

@@ -157,7 +157,11 @@ function compactOrder(value: unknown): JsonRecord {
 // prices, availability, diet/allergen metadata, ratings, ETA, quantities,
 // cart version, fees/totals, pagination, order status and safety flags.
 // Confirmation handles and provider-only metadata never go to the model.
-export function projectToolResultForModel(toolName: string, data: JsonRecord): JsonRecord {
+export function projectToolResultForModel(
+  toolName: string,
+  data: JsonRecord,
+  cartRestaurantId?: string | null,
+): JsonRecord {
   switch (toolName) {
     case "search_restaurants":
       return {
@@ -176,6 +180,14 @@ export function projectToolResultForModel(toolName: string, data: JsonRecord): J
           ]),
           sample_dishes: list(result.sample_dishes).map(compactDish),
         })),
+        ...(cartRestaurantId &&
+        list(data.results).length > 0 &&
+        list(data.results).every((result) => result.id !== cartRestaurantId)
+          ? {
+              cart_note:
+                "None of these are from the restaurant in the cart. When listing them, you must tell the customer that choosing one replaces the current cart.",
+            }
+          : {}),
         page: pick(record(data.page), [
           "page",
           "page_size",
