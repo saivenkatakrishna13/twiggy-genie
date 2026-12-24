@@ -221,12 +221,14 @@ export type CaseResult = {
 };
 
 export type ReportCounts = {
+  selected: number;
   attempted: number;
   completed: number;
   errored: number;
   skipped: number;
   passed: number;
   failed: number;
+  unverifiable: number;
 };
 
 export type EvalReport = {
@@ -240,6 +242,7 @@ export type EvalReport = {
     subset: "all" | "core28";
     count: number | null;
     caseIds: (number | string)[];
+    intentsDigest: string;
     note: string;
   };
   stopReason: "completed" | "rate_limited";

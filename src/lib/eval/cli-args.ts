@@ -15,6 +15,7 @@ export type EvalCliConfig = {
   outDir: string;
   timeoutMs: number;
   paceMs: number;
+  turnPaceMs: number;
   resume: boolean;
   allowApprovals: boolean;
   rates: CostRates | null;
@@ -45,6 +46,7 @@ Options:
   --out <dir>                 Report directory (default eval-reports)
   --timeout-ms <n>            Per-request timeout (default 90000)
   --pace-ms <n>               Delay between cases (default 500 live, 0 otherwise)
+  --turn-pace-ms <n>          Delay between follow-up turns such as approvals (default 2000 live, 0 otherwise)
   --resume                    Keep existing case results in the report; run only missing/skipped cases
   --no-approvals              Do not send logged follow-up approval turns for previews
   --input-rate-usd-per-million <n>   Optional token rate for cost estimate (both rates required)
@@ -66,6 +68,7 @@ function defaultConfig(): EvalCliConfig {
     outDir: "eval-reports",
     timeoutMs: 90_000,
     paceMs: 0,
+    turnPaceMs: 0,
     resume: false,
     allowApprovals: true,
     rates: null,
@@ -101,6 +104,7 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliParseResult {
   }
   let modeFlag: string | null = null;
   let paceSpecified = false;
+  let turnPaceSpecified = false;
   let inputRate: number | null = null;
   let outputRate: number | null = null;
 
@@ -138,7 +142,7 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliParseResult {
       config.resume = true;
     } else if (arg === "--no-approvals") {
       config.allowApprovals = false;
-    } else if (arg === "--target" || arg === "--out" || arg === "--case" || arg === "--count" || arg === "--subset" || arg === "--timeout-ms" || arg === "--pace-ms" || arg === "--intents" || arg === "--input-rate-usd-per-million" || arg === "--output-rate-usd-per-million") {
+    } else if (arg === "--target" || arg === "--out" || arg === "--case" || arg === "--count" || arg === "--subset" || arg === "--timeout-ms" || arg === "--pace-ms" || arg === "--turn-pace-ms" || arg === "--intents" || arg === "--input-rate-usd-per-million" || arg === "--output-rate-usd-per-million") {
       const taken = takeValue(index, arg);
       if (!taken.ok) return taken;
       index = taken.next;
@@ -171,6 +175,11 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliParseResult {
         if (!parsed.ok) return parsed;
         config.paceMs = parsed.value;
         paceSpecified = true;
+      } else if (arg === "--turn-pace-ms") {
+        const parsed = parseWholeNumber(value, "--turn-pace-ms", 0, 600_000);
+        if (!parsed.ok) return parsed;
+        config.turnPaceMs = parsed.value;
+        turnPaceSpecified = true;
       } else if (arg === "--intents") {
         if (value.trim().length === 0) return { ok: false, error: "--intents requires a file path." };
         config.intentsPath = value.trim();
@@ -211,6 +220,9 @@ export function parseEvalArgs(argv: readonly string[]): EvalCliParseResult {
   }
   if (!paceSpecified) {
     config.paceMs = config.mode === "live" ? 500 : 0;
+  }
+  if (!turnPaceSpecified) {
+    config.turnPaceMs = config.mode === "live" ? 2000 : 0;
   }
   return { ok: true, config };
 }

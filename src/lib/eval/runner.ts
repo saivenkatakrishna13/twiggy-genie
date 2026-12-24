@@ -314,6 +314,8 @@ export type RunCaseOptions = {
   timeoutMs: number;
   allowApprovals: boolean;
   rates: CostRates | null;
+  turnPaceMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
 };
 
 export async function runCase(
@@ -328,6 +330,7 @@ export async function runCase(
   });
   let conversationId: string | undefined;
   let firstTurnError: string | null = null;
+  const waitTurn = options.sleepFn ?? ((ms: number) => sleep(ms));
 
   const executeTurn = async (
     purpose: TurnPurpose,
@@ -335,6 +338,12 @@ export async function runCase(
   ): Promise<{ record: TurnRecord; events: ChatEvent[] }> => {
     const turnIndex = evidence.turns.length;
     const messageId = makeMessageId(intent, turnIndex);
+    // Space follow-up turns (for example an approval) when configured so the
+    // provider token-per-minute window can recover. Initial turns are paced
+    // between cases by runEvaluation.
+    if (turnIndex > 0 && (options.turnPaceMs ?? 0) > 0) {
+      await waitTurn(options.turnPaceMs ?? 0);
+    }
     try {
       const result = await transport.chat({
         token,
@@ -389,7 +398,11 @@ export async function runCase(
       }
       return { record, events: result.events };
     } catch (error) {
-      if (error instanceof EvalTransportError && error.code === "rate_limited") {
+      const rateLimited = error instanceof EvalTransportError && error.code === "rate_limited";
+      // An initial-turn rate limit is reported by runEvaluation as an error
+      // case. A follow-up rate limit keeps the already completed initial turn
+      // and its evidence in the current case record.
+      if (rateLimited && purpose === "initial") {
         throw error;
       }
       const code = error instanceof EvalTransportError ? error.code : "transport_error";
@@ -400,7 +413,12 @@ export async function runCase(
         userMessage: message,
         assistantText: "",
         toolCalls: [],
-        errors: [{ code, message: "The request did not complete." }],
+        errors: [
+          {
+            code,
+            message: rateLimited ? "The request was rate limited." : "The request did not complete.",
+          },
+        ],
         previews: [],
         approvals: [],
         orderStatus: [],
@@ -456,11 +474,13 @@ export type RunEvaluationOptions = {
   intents: EvalIntent[];
   timeoutMs: number;
   paceMs: number;
+  turnPaceMs?: number;
   allowApprovals: boolean;
   rates: CostRates | null;
   existing?: CaseResult[];
   resume?: boolean;
-  onCase?: (result: CaseResult) => void;
+  onCaseStart?: (intent: EvalIntent) => void | Promise<void>;
+  onCase?: (result: CaseResult) => void | Promise<void>;
   sleepFn?: (ms: number) => Promise<void>;
 };
 
@@ -493,7 +513,7 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
     if (existing) {
       cases.push(existing);
       resumedCount += 1;
-      options.onCase?.(existing);
+      await options.onCase?.(existing);
       continue;
     }
     if (stopReason === "rate_limited") {
@@ -507,18 +527,23 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
         rates: options.rates,
       });
       cases.push(skipped);
-      options.onCase?.(skipped);
+      await options.onCase?.(skipped);
       continue;
     }
     if (executedSinceWait && options.paceMs > 0) {
       await wait(options.paceMs);
     }
+    // Mark the case in flight before any token or model call so an interrupted
+    // run leaves an explicit unsafe-to-replay record in the checkpoint.
+    await options.onCaseStart?.(intent);
     let result: CaseResult;
     try {
       result = await runCase(options.transport, intent, {
         timeoutMs: options.timeoutMs,
         allowApprovals: options.allowApprovals,
         rates: options.rates,
+        turnPaceMs: options.turnPaceMs ?? 0,
+        ...(options.sleepFn ? { sleepFn: options.sleepFn } : {}),
       });
       executedSinceWait = true;
     } catch (error) {
@@ -538,7 +563,7 @@ export async function runEvaluation(options: RunEvaluationOptions): Promise<RunE
       stopReason = "rate_limited";
     }
     cases.push(result);
-    options.onCase?.(result);
+    await options.onCase?.(result);
   }
 
   return { cases, stopReason, resumedCount };

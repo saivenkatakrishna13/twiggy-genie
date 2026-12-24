@@ -14,6 +14,7 @@ describe("evaluation CLI arguments", () => {
       outDir: "eval-reports",
       timeoutMs: 90_000,
       paceMs: 0,
+      turnPaceMs: 0,
       resume: false,
       allowApprovals: true,
       rates: null,
@@ -40,7 +41,17 @@ describe("evaluation CLI arguments", () => {
       expect(live.config.mode).toBe("live");
       expect(live.config.target).toBe("https://genie.example.test");
       expect(live.config.paceMs).toBe(500);
+      expect(live.config.turnPaceMs).toBe(2000);
     }
+    const paced = parseEvalArgs([
+      "--live",
+      "--target",
+      "https://genie.example.test",
+      "--turn-pace-ms",
+      "4500",
+    ]);
+    expect(paced.ok && paced.config.turnPaceMs).toBe(4500);
+    expect(parseEvalArgs(["--turn-pace-ms", "-1"]).ok).toBe(false);
     expect(parseEvalArgs(["--live", "--simulated"]).ok).toBe(false);
     expect(parseEvalArgs(["--simulated", "--validate-only"]).ok).toBe(false);
     expect(parseEvalArgs(["--simulated", "--target", "https://genie.example.test"]).ok).toBe(false);

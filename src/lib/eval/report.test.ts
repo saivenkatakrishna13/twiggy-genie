@@ -13,6 +13,7 @@ const selection = {
   subset: "all" as const,
   count: null,
   caseIds: [] as (number | string)[],
+  intentsDigest: "test-digest",
   note: "simulated fixtures",
 };
 
@@ -91,16 +92,28 @@ describe("percentile and aggregate report", () => {
       stopReason: run.stopReason,
       rates: null,
     });
+    const partial = buildReport({
+      mode: "simulated",
+      cases: run.cases.slice(0, 1),
+      generatedAt: report.generatedAt,
+      selection: report.selection,
+      stopReason: "rate_limited",
+      rates: null,
+    });
+    expect(partial.counts.selected).toBe(9);
+    expect(partial.counts.attempted).toBe(1);
     expect(report.simulated).toBe(true);
     expect(report.mode).toBe("simulated");
     expect(report.targetOrigin).toBeNull();
     expect(report.counts).toEqual({
+      selected: 9,
       attempted: 9,
       completed: 8,
       errored: 1,
       skipped: 0,
       passed: 4,
       failed: 5,
+      unverifiable: 2,
     });
     expect(report.taskSuccess.rate).toBeCloseTo(4 / 9, 3);
     expect(report.violations.byType).toEqual({

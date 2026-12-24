@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   EVAL_HELP,
@@ -16,8 +16,10 @@ import {
   summarizeIntents,
 } from "../src/lib/eval/intents";
 import { LiveTransport } from "../src/lib/eval/live";
-import { buildReport, renderMarkdownSummary } from "../src/lib/eval/report";
-import { EvalTransportError, runEvaluation } from "../src/lib/eval/runner";
+import { buildReport, renderMarkdownSummary, EVAL_MODEL_NAME } from "../src/lib/eval/report";
+import { EvalTransportError, emptyEvidence, runEvaluation, type EvalTransport } from "../src/lib/eval/runner";
+import { evaluateCase } from "../src/lib/eval/evaluate";
+import { createLiveReport, intentsDigest, validateResumeReport, writeFileAtomic } from "../src/lib/eval/checkpoint";
 import {
   SIMULATED_SCENARIOS,
   SimulatedTransport,
@@ -76,10 +78,25 @@ function selectSimulated(config: EvalCliConfig) {
   return scenarios;
 }
 
+type CheckpointContext = {
+  config: EvalCliConfig;
+  mode: "simulated" | "live";
+  targetOrigin: string | null;
+  selected: EvalIntent[];
+  selection: EvalReport["selection"];
+  baseNotes: string[];
+};
+
 async function readExistingCases(
   outDir: string,
-  mode: "simulated" | "live",
-  targetOrigin: string | null,
+  expected: {
+    mode: "simulated" | "live";
+    targetOrigin: string | null;
+    model: string;
+    simulated: boolean;
+    intents: readonly EvalIntent[];
+    caseIds: readonly (number | string)[];
+  },
 ): Promise<CaseResult[]> {
   const file = path.join(outDir, "report.json");
   let text: string;
@@ -94,42 +111,22 @@ async function readExistingCases(
   } catch {
     throw new Error(`Existing report at ${file} is not valid JSON.`);
   }
-  if (typeof parsed !== "object" || parsed === null) {
-    throw new Error(`Existing report at ${file} is not a valid eval report.`);
+  const checked = validateResumeReport(parsed, expected);
+  if (!checked.ok) {
+    const hint = checked.error.includes("Use a different") ? "" : " Use a different --out directory.";
+    throw new Error(`Cannot resume from ${file}: ${checked.error}${hint}`);
   }
-  const report = parsed as Partial<EvalReport>;
-  if (!Array.isArray(report.cases)) {
-    throw new Error(`Existing report at ${file} has no cases array.`);
-  }
-  if (report.mode !== mode) {
-    throw new Error(
-      `Existing report at ${file} is for mode "${String(report.mode)}", not "${mode}". Use a different --out directory.`,
-    );
-  }
-  if (report.schemaVersion !== 1 || report.targetOrigin !== targetOrigin ||
-      report.simulated !== (mode === "simulated")) {
-    throw new Error("Cannot resume a report from a different target or schema.");
-  }
-  const seen = new Set<string>();
-  for (const entry of report.cases) {
-    if (!entry || entry.mode !== mode || !["completed", "error", "skipped"].includes(entry.status) ||
-        !["string", "number"].includes(typeof entry.caseId) || seen.has(String(entry.caseId))) {
-      throw new Error("Cannot resume invalid or duplicate case records.");
-    }
-    seen.add(String(entry.caseId));
-  }
-  return report.cases;
+  return checked.cases;
 }
 
 async function writeReports(
   outDir: string,
   report: EvalReport,
 ): Promise<{ jsonPath: string; markdownPath: string }> {
-  await mkdir(outDir, { recursive: true });
   const jsonPath = path.join(outDir, "report.json");
   const markdownPath = path.join(outDir, "summary.md");
-  await writeFile(jsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  await writeFile(markdownPath, renderMarkdownSummary(report), "utf8");
+  await writeFileAtomic(jsonPath, `${JSON.stringify(report, null, 2)}\n`);
+  await writeFileAtomic(markdownPath, renderMarkdownSummary(report));
   return { jsonPath, markdownPath };
 }
 
@@ -162,6 +159,93 @@ function printPlan(records: EvalIntent[], selected: EvalIntent[], config: EvalCl
   );
 }
 
+// Runs a selection with atomic progress checkpoints after every case. A case
+// is first written as an explicit "interrupted" error; if the process dies
+// mid-case, resume keeps that record and never replays the uncertain case.
+async function runWithCheckpoints(options: {
+  context: CheckpointContext;
+  transport: EvalTransport;
+  existing: CaseResult[] | null;
+}): Promise<{ run: Awaited<ReturnType<typeof runEvaluation>>; report: EvalReport }> {
+  const { context, transport, existing } = options;
+  const { config, mode, targetOrigin, selection } = context;
+  const results = new Map<string, CaseResult>();
+  if (config.resume && existing) {
+    for (const entry of existing) results.set(String(entry.caseId), entry);
+  }
+  const ordered = () =>
+    context.selected
+      .map((intent) => results.get(String(intent.id)))
+      .filter((entry): entry is CaseResult => entry !== undefined);
+  const currentStopReason = (): "completed" | "rate_limited" =>
+    ordered().some((entry) => entry.error === "rate_limited" || entry.error === "model_rate_limited")
+      ? "rate_limited"
+      : "completed";
+  const interruptedNotes = (): string[] =>
+    ordered().some((entry) => entry.error === "interrupted")
+      ? [
+          "One or more cases were interrupted mid-run and are recorded as errors. They are never replayed by --resume.",
+        ]
+      : [];
+  const build = () =>
+    buildReport({
+      mode,
+      cases: ordered(),
+      generatedAt: new Date().toISOString(),
+      selection,
+      stopReason: currentStopReason(),
+      rates: config.rates,
+      ...(mode === "live" ? { targetOrigin } : {}),
+      notes: [...context.baseNotes, ...interruptedNotes()],
+    });
+  const persist = async () => {
+    const report = build();
+    await writeReports(config.outDir, report);
+    return report;
+  };
+
+  if (mode === "live" && !config.resume) {
+    await createLiveReport(path.join(config.outDir, "report.json"), JSON.stringify(build()));
+  }
+  await persist();
+  const run = await runEvaluation({
+    transport,
+    intents: context.selected,
+    timeoutMs: config.timeoutMs,
+    paceMs: config.paceMs,
+    turnPaceMs: config.turnPaceMs,
+    allowApprovals: config.allowApprovals,
+    rates: config.rates,
+    existing: existing ?? undefined,
+    resume: config.resume,
+    onCaseStart: async (intent) => {
+      results.set(
+        String(intent.id),
+        evaluateCase(intent, emptyEvidence(), {
+          caseId: intent.id,
+          mode: transport.kind,
+          status: "error",
+          error: "interrupted",
+          skipReason: null,
+          latencyMs: 0,
+          rates: config.rates,
+        }),
+      );
+      await persist();
+    },
+    onCase: async (result) => {
+      results.set(String(result.caseId), result);
+      console.log(
+        `[${mode}] case ${result.caseId}: ${result.status} ${result.success ? "PASS" : "FAIL"}`,
+      );
+      await persist();
+    },
+  });
+  const report = { ...build(), stopReason: run.stopReason };
+  await writeReports(config.outDir, report);
+  return { run, report };
+}
+
 async function main(): Promise<void> {
   const parsedArgs = parseEvalArgs(process.argv.slice(2));
   if (!parsedArgs.ok) {
@@ -184,46 +268,43 @@ async function main(): Promise<void> {
   if (config.mode === "simulated") {
     const scenarios = selectSimulated(config);
     const intents = scenarios.map((scenario) => scenario.intent);
-    const existing = config.resume ? await readExistingCases(config.outDir, "simulated", null) : null;
+    const selection: EvalReport["selection"] = {
+      subset: config.subset,
+      count: config.count,
+      caseIds: intents.map((intent) => intent.id),
+      intentsDigest: intentsDigest(intents),
+      note: `built-in simulated fixtures (ids ${intents.map((intent) => intent.id).join(", ")}); not official records`,
+    };
+    const existing = config.resume
+      ? await readExistingCases(config.outDir, {
+          mode: "simulated",
+          targetOrigin: null,
+          model: EVAL_MODEL_NAME,
+          simulated: true,
+          intents,
+          caseIds: selection.caseIds,
+        })
+      : null;
     const transport = new SimulatedTransport(scenarios);
-    const run = await runEvaluation({
+    const { run, report } = await runWithCheckpoints({
+      context: {
+        config,
+        mode: "simulated",
+        targetOrigin: null,
+        selected: intents,
+        selection,
+        baseNotes: runNotes(config),
+      },
       transport,
-      intents,
-      timeoutMs: config.timeoutMs,
-      paceMs: config.paceMs,
-      allowApprovals: config.allowApprovals,
-      rates: config.rates,
-      existing: existing ?? undefined,
-      resume: config.resume,
-      onCase: (result) => {
-        console.log(
-          `[simulated] case ${result.caseId}: ${result.status} ${result.success ? "PASS" : "FAIL"}`,
-        );
-      },
+      existing,
     });
-    const report = buildReport({
-      mode: "simulated",
-      cases: run.cases,
-      generatedAt: new Date().toISOString(),
-      selection: {
-        subset: config.subset,
-        count: config.count,
-        caseIds: intents.map((intent) => intent.id),
-        note: `built-in simulated fixtures (ids ${intents.map((intent) => intent.id).join(", ")}); not official records`,
-      },
-      stopReason: run.stopReason,
-      rates: config.rates,
-      notes:
-        run.resumedCount > 0
-          ? [`Resumed run: ${run.resumedCount} existing case result(s) were kept and not re-run.`]
-          : [],
-    });
-    const paths = await writeReports(config.outDir, report);
+    const paths = { jsonPath: path.join(config.outDir, "report.json"), markdownPath: path.join(config.outDir, "summary.md") };
     console.log(
       `Simulated evaluation complete (SIMULATED fixtures, not a live model score). ` +
         `Attempted ${report.counts.attempted}, passed ${report.counts.passed}, failed ${report.counts.failed}, ` +
         `errors ${report.counts.errored}, skipped ${report.counts.skipped}.`,
     );
+    if (run.resumedCount > 0) console.log(`Resumed: ${run.resumedCount} existing case result(s) kept.`);
     console.log(`Report: ${paths.jsonPath}`);
     console.log(`Summary: ${paths.markdownPath}`);
     return;
@@ -237,53 +318,46 @@ async function main(): Promise<void> {
   }
   const records = await loadOfficialIntents(config.intentsPath ?? OFFICIAL_INTENTS_PATH);
   const selected = selectOfficial(records, config);
-  const existing = config.resume ? await readExistingCases(config.outDir, "live", target.target.origin) : null;
+  const selection: EvalReport["selection"] = {
+    subset: config.subset,
+    count: config.count,
+    caseIds: selected.map((record) => record.id),
+    intentsDigest: intentsDigest(selected),
+    note:
+      `official intents from ${config.intentsPath ?? OFFICIAL_INTENTS_PATH}; subset=${config.subset}` +
+      `${config.count !== null ? `; count=${config.count}` : ""}` +
+      `${config.caseIds.length > 0 ? `; case=${config.caseIds.join(",")}` : ""}`,
+  };
+  const existing = config.resume
+    ? await readExistingCases(config.outDir, {
+        mode: "live",
+        targetOrigin: target.target.origin,
+        model: EVAL_MODEL_NAME,
+        simulated: false,
+        intents: selected,
+        caseIds: selection.caseIds,
+      })
+    : null;
   const transport = new LiveTransport(target.target.origin);
-  const run = await runEvaluation({
+  const { run, report } = await runWithCheckpoints({
+    context: {
+      config,
+      mode: "live",
+      targetOrigin: target.target.origin,
+      selected,
+      selection,
+      baseNotes: runNotes(config),
+    },
     transport,
-    intents: selected,
-    timeoutMs: config.timeoutMs,
-    paceMs: config.paceMs,
-    allowApprovals: config.allowApprovals,
-    rates: config.rates,
-    existing: existing ?? undefined,
-    resume: config.resume,
-    onCase: (result) => {
-      console.log(`[live] case ${result.caseId}: ${result.status} ${result.success ? "PASS" : "FAIL"}`);
-    },
+    existing,
   });
-  const notes: string[] = [];
-  if (run.resumedCount > 0) {
-    notes.push(`Resumed run: ${run.resumedCount} existing case result(s) were kept and not re-run.`);
-  }
-  if (config.rates === null) {
-    notes.push(
-      "Token rates were not supplied, so cost is reported as unknown. Configure both rate options from current provider pricing if an estimate is needed.",
-    );
-  }
-  const report = buildReport({
-    mode: "live",
-    cases: run.cases,
-    generatedAt: new Date().toISOString(),
-    selection: {
-      subset: config.subset,
-      count: config.count,
-      caseIds: selected.map((record) => record.id),
-      note: `official intents from ${config.intentsPath ?? OFFICIAL_INTENTS_PATH}; subset=${config.subset}` +
-        `${config.count !== null ? `; count=${config.count}` : ""}` +
-        `${config.caseIds.length > 0 ? `; case=${config.caseIds.join(",")}` : ""}`,
-    },
-    stopReason: run.stopReason,
-    rates: config.rates,
-    targetOrigin: target.target.origin,
-    notes,
-  });
-  const paths = await writeReports(config.outDir, report);
+  const paths = { jsonPath: path.join(config.outDir, "report.json"), markdownPath: path.join(config.outDir, "summary.md") };
   console.log(
     `Live evaluation ${run.stopReason === "completed" ? "complete" : "stopped early (rate limit)"}. ` +
       `Attempted ${report.counts.attempted}, passed ${report.counts.passed}, failed ${report.counts.failed}, ` +
       `errors ${report.counts.errored}, skipped ${report.counts.skipped}.`,
   );
+  if (run.resumedCount > 0) console.log(`Resumed: ${run.resumedCount} existing case result(s) kept.`);
   console.log(`Report: ${paths.jsonPath}`);
   console.log(`Summary: ${paths.markdownPath}`);
   if (run.stopReason === "rate_limited") {
@@ -292,6 +366,19 @@ async function main(): Promise<void> {
     );
     process.exitCode = 2;
   }
+}
+
+function runNotes(config: EvalCliConfig): string[] {
+  const notes: string[] = [];
+  if (config.resume) {
+    notes.push("Resumed run: existing completed or errored case results are kept and never re-run.");
+  }
+  if (config.mode === "live" && config.rates === null) {
+    notes.push(
+      "Token rates were not supplied, so cost is reported as unknown. Configure both rate options from current provider pricing if an estimate is needed.",
+    );
+  }
+  return notes;
 }
 
 main().catch((error: unknown) => {

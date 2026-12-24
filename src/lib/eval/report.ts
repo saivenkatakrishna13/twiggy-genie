@@ -48,6 +48,10 @@ export function buildReport(input: BuildReportInput): EvalReport {
   const skipped = cases.filter((entry) => entry.status === "skipped").length;
   const passed = attemptedCases.filter((entry) => entry.success).length;
   const attempted = attemptedCases.length;
+  const unverifiable = attemptedCases.reduce(
+    (sum, entry) => sum + entry.checks.filter((check) => check.status === "unverifiable").length,
+    0,
+  );
 
   const byType = Object.fromEntries(VIOLATION_TYPES.map((type) => [type, 0])) as Record<
     ViolationType,
@@ -136,14 +140,9 @@ export function buildReport(input: BuildReportInput): EvalReport {
       "LIVE run against the configured target. Verify the target, model and catalogue before citing these numbers.",
     );
   }
-  const unverifiableCount = attemptedCases.reduce(
-    (sum, entry) =>
-      sum + entry.checks.filter((check) => check.status === "unverifiable").length,
-    0,
-  );
-  if (unverifiableCount > 0) {
+  if (unverifiable > 0) {
     notes.push(
-      `${unverifiableCount} check(s) were unverifiable because structured evidence or metadata was missing. Unverifiable checks are not passes.`,
+      `${unverifiable} check(s) were unverifiable because structured evidence or metadata was missing. Unverifiable checks are not passes.`,
     );
   }
   if (!usageComplete && attempted > 0) {
@@ -167,12 +166,14 @@ export function buildReport(input: BuildReportInput): EvalReport {
     selection: input.selection,
     stopReason: input.stopReason,
     counts: {
+      selected: input.selection.caseIds.length,
       attempted,
       completed,
       errored,
       skipped,
       passed,
       failed: attempted - passed,
+      unverifiable,
     },
     taskSuccess: {
       passed,
@@ -243,12 +244,14 @@ export function renderMarkdownSummary(report: EvalReport): string {
   lines.push("");
   lines.push("| Metric | Value |");
   lines.push("| --- | --- |");
+  lines.push(`| Selected (eligible) | ${report.counts.selected} |`);
   lines.push(`| Attempted | ${report.counts.attempted} |`);
   lines.push(`| Completed | ${report.counts.completed} |`);
   lines.push(`| Errors | ${report.counts.errored} |`);
   lines.push(`| Skipped | ${report.counts.skipped} |`);
   lines.push(`| Passed | ${report.counts.passed} |`);
   lines.push(`| Failed | ${report.counts.failed} |`);
+  lines.push(`| Unverifiable checks | ${report.counts.unverifiable} |`);
   lines.push(
     `| Task success rate | ${report.counts.passed} / ${report.counts.attempted}` +
       (report.taskSuccess.rate === null ? " (n/a)" : ` (${(report.taskSuccess.rate * 100).toFixed(1)}%)`) +
